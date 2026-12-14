@@ -201,7 +201,8 @@ The five sample PDFs are the test set. The tracker holds rows for the same Lab I
 7. A second run of the same PDFs adds nothing.
 8. Sechaun reference file (شهداب سه چاهون6504_261107_202526.pdf):
    - 65040200 raises HOURS_NOT_MONOTONIC on Unit Hours (21350, 21128, 1499, 20880).
-   - 65040201 raises HOURS_NOT_MONOTONIC (354, 65335, 65089, 63291; current sample is the outlier) and DATE_ORDER on column 2 (Sampled 1405/08/29, Recived 1405/06/31). Stored as printed, not corrected.
+   - 65040191 raises HOURS_NOT_MONOTONIC (17704, then 17708): a real anomaly in the PDF, not a parser error.
+   - 65040201 raises HOURS_NOT_MONOTONIC (354, 65335, 65089, 63291; current sample is the outlier). No sample case raises DATE_ORDER; it is tested synthetically.
    - 65040201 carries Soot Determination only in the current column; earlier columns stay blank.
    - 65040202 column 3 has yellow/orange highlights on Iron, Chromium, Aluminum, PQ, Silicon with rating letters N N N. No flag; rating stays N.
    - 65040202's Advice is the non-standard sentence (... بلامانع نداشته ولی روغن زودتر از زمان پیش بینی شده تعویض گردد), which must survive decode intact.

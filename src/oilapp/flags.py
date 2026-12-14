@@ -43,9 +43,13 @@ def parse_jalali(text):
     return (y, mo, d)
 
 
+def is_blank_date(text):
+    return text is None or set(text) <= set(" /")
+
+
 def check_date_invalid(text):
-    """Flag a non-blank date that does not parse. Blank tokens are not invalid."""
-    if text is None or text.strip() in ("", "/ /", "//"):
+    """Flag a non-blank date that does not parse. Blank placeholders ('/ /', with any spaces) are not invalid."""
+    if is_blank_date(text):
         return []
     return [] if parse_jalali(text) else ["DATE_INVALID"]
 
@@ -96,13 +100,21 @@ def check_status_letters(device_status_label, current_letters):
     return [] if label == device_status_label else ["STATUS_LETTER_DISAGREES"]
 
 
+_LIMIT = re.compile(r"^%?\d+(\.\d+)?<<$")
+
+
 def check_value(raw, numeric):
-    """A value in a numeric row must parse as a decimal number. Text results are flagged."""
+    """Numeric rows must hold a decimal number (else NON_NUMERIC_VALUE).
+    Text rows accept 'Negative' and a limit such as '%0.1<<' (manifest value_parsing.text);
+    any other text is TEXT_RESULT."""
     if raw in (None, ""):
         return []
-    if re.fullmatch(r"-?\d+(\.\d+)?", raw.strip()):
+    v = raw.strip()
+    if numeric:
+        return [] if re.fullmatch(r"-?\d+(\.\d+)?", v) else ["NON_NUMERIC_VALUE"]
+    if v == "Negative" or _LIMIT.match(v):
         return []
-    return ["TEXT_RESULT"] if not numeric else ["NON_NUMERIC_VALUE"]
+    return ["TEXT_RESULT"]
 
 
 def check_unknown_label(label, catalog_labels):

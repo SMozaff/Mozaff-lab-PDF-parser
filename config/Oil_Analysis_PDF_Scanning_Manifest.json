@@ -616,7 +616,7 @@
    "Lab ID column 1 equals page_header.lab_id.",
    "Unit Hours column 1 equals top_block.device_hours; Oil Hours column 1 equals top_block.oil_hours.",
    "Unit Hours should decrease from left to right (older samples have fewer hours); a violation raises HOURS_NOT_MONOTONIC (seen: 21128, 1499, 20880).",
-   "Date Sampled is not after Recived Date; Oil Change Date is not after Date Sampled. Reference trigger: 65040201 column 2 (Sampled 1405/08/29, Recived 1405/06/31). The printed date is stored exactly as printed and flagged DATE_ORDER; it is never corrected."
+   "Date Sampled is not after Recived Date; Oil Change Date is not after Date Sampled. No sample case triggers DATE_ORDER (checked). 65040201 column 2 has sampled 1405/06/29 and received 1405/06/31, which is not an order violation. A DATE_ORDER case must be found on a new sample or tested synthetically."
   ],
   "history_records": {
    "in_raw_data": "Columns 2..4 are always written to RawData with is_history=true.",

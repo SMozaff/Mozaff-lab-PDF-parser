@@ -1,8 +1,95 @@
-"""Case segmentation and field extraction, following the manifest.
+"""Parser entry point: layout + decoding + value rules + flags (manifest v1.2).
 
-Not implemented. Reference parser that matched the tracker on 765 cells lives outside the repo for now.
+parse_file(path) returns (cases, flags_by_lab_id):
+  cases: list of case dicts (see layout.parse_case)
+  flags: dict Lab ID -> sorted list of flag names
 """
+import collections
+import re
+from . import textdecode
+from .layout import run as _run
+from .config import load_manifest
+from . import flags as F
+
+MAN = load_manifest()
+_WATER_NEGATIVE = "منفی"
+_CAT = {r["label"]: r for r in MAN["measurement_catalog"]["rows"]}
+_REQUIRED = MAN["validation"]["required_rows"]
+_SITES = MAN["config_seeds"]["site_lookup"]["rows"]
+
+
+def _site(job_project):
+    if not job_project:
+        return None
+    toks = set(job_project.split())
+    for row in _SITES:
+        if set(row["tokens"]) <= toks:
+            return row["site"]
+    return None
+
+
+def _norm_value(v):
+    v = (v or "").strip()
+    if v == _WATER_NEGATIVE:
+        return "Negative"
+    if re.fullmatch(r"%?[\d.]+\s*<<", v):
+        return re.sub(r"\s+", "", v)
+    return v
+
+
+def _apply_value_rules(case):
+    for m in case["meas"]:
+        if m["label"] == "Water":
+            m["vals"] = [_norm_value(v) for v in m["vals"]]
+    return case
+
+
+def _case_flags(case):
+    out = set()
+    out.update(F.check_site(_site(case.get("job_project"))))
+    samples = case["samples"]
+    s0 = samples[0]
+    out.update(F.check_hours_monotonic([s.get("unit_hours") for s in samples]))
+    for s in samples:
+        out.update(F.check_date_invalid(s.get("date_sampled")))
+        out.update(F.check_date_invalid(s.get("received_date")))
+        out.update(F.check_date_invalid(s.get("oil_change_date")))
+        out.update(F.check_date_invalid(s.get("analyse_date")))
+        out.update(F.check_date_order(s.get("date_sampled"), s.get("received_date"), s.get("oil_change_date")))
+    out.update(F.check_top_block_vs_table(case.get("device_hours"), s0.get("unit_hours"),
+                                          case.get("oil_hours"), s0.get("oil_hours")))
+    letters = list(s0.get("rating") or "")
+    out.update(F.check_status_letters(_status_label(case.get("device_status")), letters))
+    labels = {m["label"] for m in case["meas"]}
+    out.update(F.check_required_rows(labels, _REQUIRED))
+    for m in case["meas"]:
+        out.update(F.check_unknown_label(m["label"], _CAT))
+        for v in m["vals"]:
+            if v:
+                spec = _CAT.get(m["label"], {})
+                out.update(F.check_value(v, numeric=(spec.get("kind") == "number")))
+    if any("\ufffd" in str(v) for v in case.values() if isinstance(v, str)):
+        out.add("UNMAPPED_GLYPH")
+    return sorted(out)
+
+
+def _status_label(text):
+    t = (text or "").strip().lower()
+    return {"normal": "Normal", "caution": "Caution", "warning": "Warning"}.get(t, t)
 
 
 def parse_file(path):
-    raise NotImplementedError("parser not implemented (work items 1-2)")
+    textdecode.install()
+    cases = [_apply_value_rules(c) for c in _run(str(path))]
+    flags = {}
+    seen = collections.Counter(c["lab_id"] for c in cases)
+    for c in cases:
+        f = set(_case_flags(c))
+        if seen[c["lab_id"]] > 1:
+            f.add("DUPLICATE_LAB_ID_IN_FILE")
+        flags[c["lab_id"]] = sorted(f)
+    dates = {c["report_date"][:7] for c in cases if c.get("report_date")}
+    if len(dates) > 1:
+        for c in cases:
+            flags.setdefault(c["lab_id"], []).append("MULTI_DATE_FILE")
+    return cases, flags

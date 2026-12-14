@@ -11,11 +11,11 @@ def test_hours_monotonic_clean_sequence_passes():
     assert F.check_hours_monotonic(["25455", "24965", "24470", "24030"]) == []
 
 
-def test_date_order_reference_case_65040201():
-    # column 2: sampled 1405/08/29 is after received 1405/06/31. Day 31 is valid in months 1-6
-    # per the manifest, so the printed pair must raise DATE_ORDER.
+def test_date_order_synthetic():
+    # Synthetic: sampled after received raises; sampled before received does not.
+    # NOTE: 65040201 column 2 (sampled 1405/06/29, received 1405/06/31) does NOT raise DATE_ORDER.
     assert F.check_date_order("1405/08/29", "1405/06/31", None) == ["DATE_ORDER"]
-    assert F.check_date_order("1405/06/31", "1405/08/29", None) == []
+    assert F.check_date_order("1405/06/29", "1405/06/31", None) == []
 
 
 def test_date_invalid_month_17():
@@ -45,7 +45,7 @@ def test_site_unknown_and_value_flags():
     assert F.check_site(None) == ["SITE_UNKNOWN"]
     assert F.check_value("12.5", True) == []
     assert F.check_value("abc", True) == ["NON_NUMERIC_VALUE"]
-    assert F.check_value("%0.1<<", False) == ["TEXT_RESULT"]
+    assert F.check_value("%0.1<<", False) == []
 
 
 # Asset unit tests locked by the agreed reading (see manifest derived_fields.asset_resolution)
@@ -67,3 +67,13 @@ def test_asset_model_resolves_unique_candidate():
     assert flag == "ASSET_AMBIGUOUS"
     code, flag = resolve_asset("2", ["1250"], ["1250-2", "850-2"])
     assert code == "1250-2" and flag is None
+
+
+def test_blank_placeholder_with_spaces_is_not_invalid():
+    assert F.check_date_invalid("    /  /  ") == []
+
+
+def test_limit_text_and_negative_are_not_text_results():
+    assert F.check_value("Negative", numeric=False) == []
+    assert F.check_value("%0.1<<", numeric=False) == []
+    assert F.check_value("some words", numeric=False) == ["TEXT_RESULT"]
