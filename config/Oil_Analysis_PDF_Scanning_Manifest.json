@@ -1280,6 +1280,22 @@
     "site": "*",
     "printed": "کوماتسو",
     "brand": "کوماتسو"
+   },
+   {
+    "site": "Anomaly",
+    "printed": "DAYAN DIESEL KMT",
+    "brand": "دایان KMT"
+   },
+   {
+    "site": "Anomaly",
+    "printed": "DAYAN",
+    "brand": "دایان"
+   },
+   {
+    "site": "Copper Sarcheshme",
+    "printed": "نفت پارس",
+    "brand": "نفت پارس",
+    "basis": "operator decision: take the printed producer as the brand (tracker column is blank for this site)"
    }
   ],
   "sampling_system": [

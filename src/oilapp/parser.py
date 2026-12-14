@@ -7,7 +7,8 @@ parse_file(path) returns (cases, flags_by_lab_id):
 import collections
 import re
 from . import textdecode
-from .layout import run as _run
+from .layout import run as _run, page_kinds
+
 from .config import load_manifest
 from . import flags as F
 
@@ -78,16 +79,37 @@ def _status_label(text):
     return {"normal": "Normal", "caution": "Caution", "warning": "Warning"}.get(t, t)
 
 
+_BRAND = MAN["config_seeds"]["brand_lookup"]
+_SECTIONS_REQUIRED = MAN["sections"]["required"]
+
+
+def _brand_flags(case):
+    printed = (case.get("oil_name") or "").strip() or (case.get("oil_producer") or "").strip()
+    site = _site(case.get("job_project"))
+    for row in _BRAND:
+        if row["printed"] == printed and row["site"] in (site, "*"):
+            return []
+    return ["BRAND_NOT_IN_LOOKUP"] if printed else []
+
+
+def _section_flags(case):
+    titles = {m["title"] for m in case["meas"]}
+    return ["MISSING_REQUIRED_SECTION"] if not set(_SECTIONS_REQUIRED[1:]) <= titles else []
+
+
 def parse_file(path):
     textdecode.install()
     cases = [_apply_value_rules(c) for c in _run(str(path))]
     flags = {}
     seen = collections.Counter(c["lab_id"] for c in cases)
     for c in cases:
-        f = set(_case_flags(c))
+        f = set(_case_flags(c)) | set(_brand_flags(c)) | set(_section_flags(c))
         if seen[c["lab_id"]] > 1:
             f.add("DUPLICATE_LAB_ID_IN_FILE")
         flags[c["lab_id"]] = sorted(f)
+    unknown = [i + 1 for i, (k, _) in enumerate(page_kinds(path)) if k == "unknown"]
+    if unknown:
+        flags.setdefault("__file__", []).append("UNKNOWN_PAGE")
     dates = {c["report_date"][:7] for c in cases if c.get("report_date")}
     if len(dates) > 1:
         for c in cases:

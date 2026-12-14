@@ -118,3 +118,22 @@ def run(path):
             else:
                 if cur and d['lab']==cur['lab_id']: cur['pages']+=1
     return cases
+
+
+def page_kinds(path):
+    """Classify every page: ('data'|'chart'|'unknown', lab_id_or_None). Used for UNKNOWN_PAGE."""
+    out = []
+    with pdfplumber.open(path) as pdf:
+        for p in pdf.pages:
+            chars, _ = clean_chars(p)
+            H = MAN["page_header"]["fields"]
+            lab = text_in(chars, H["lab_id"]["box"])
+            valid = bool(re.fullmatch(r"\d{8}", lab or ""))
+            d = parse_page(p)
+            if d["type"] == "data":
+                out.append(("data", lab))
+            elif valid:
+                out.append(("chart", lab))
+            else:
+                out.append(("unknown", None))
+    return out

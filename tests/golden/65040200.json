@@ -1,0 +1,364 @@
+{
+ "source_sha256": "1e4d315cd98b061b4d5105ce4361e29a6c2a27533d764cb7e5703ab1b7f09a2c",
+ "lab_id": "65040200",
+ "case": {
+  "lab_id": "65040200",
+  "report_date": "1405/08/16",
+  "code": "SHAHDAB-2-850-BIL-ENG",
+  "customer_name": "صنعتی معدنی شهداب یزد-معدن سه چاهون",
+  "device_name": "بیل مکانیکی",
+  "device_producer": "کوماتسو",
+  "device_model": "PC850-8",
+  "device_hours": "21350",
+  "sample_port": "موتور",
+  "job_project": "معدن سه چاهون",
+  "oil_name": "",
+  "oil_producer": "کوماتسو",
+  "oil_type": "15W40",
+  "oil_hours": "250",
+  "oil_capacity": "53",
+  "oil_add": "",
+  "advice": "با توجه به نتایج آزمایش ادامه کار روغن و دستگاه بلامانع است.",
+  "observation": "با توجه به نتایج آزمایشهای انجام شده ، میزان مواد افزودنی ، عناصر و مواد آلاینده ( سیلیسیوم ، آب ، خنک کننده) ، عناصر فرسایشی و همچنین گرانروی روغن در محدوده قابل قبول قرار دارند",
+  "device_status": "Normal",
+  "anchors": [
+   238.66,
+   312.53,
+   390.82,
+   470.61
+  ],
+  "samples": [
+   {
+    "lab_id_hyphenated": "6504-0200",
+    "bottle_id": "50667",
+    "date_sampled": "1405/08/13",
+    "oil_hours": "250",
+    "unit_hours": "21350",
+    "oil_added": "",
+    "oil_change_date": "1405/07/23",
+    "received_date": "1405/08/16",
+    "analyse_date": "1405/08/16",
+    "rating": "NNN"
+   },
+   {
+    "lab_id_hyphenated": "6490-0067",
+    "bottle_id": "50905",
+    "date_sampled": "1405/07/23",
+    "oil_hours": "250",
+    "unit_hours": "21128",
+    "oil_added": "",
+    "oil_change_date": "1405/06/29",
+    "received_date": "1405/07/26",
+    "analyse_date": "1405/07/26",
+    "rating": "NNN"
+   },
+   {
+    "lab_id_hyphenated": "6476-0194",
+    "bottle_id": "50616",
+    "date_sampled": "1405/07/05",
+    "oil_hours": "250",
+    "unit_hours": "1499",
+    "oil_added": "",
+    "oil_change_date": "1405/06/11",
+    "received_date": "1405/07/06",
+    "analyse_date": "1405/07/06",
+    "rating": "NNN"
+   },
+   {
+    "lab_id_hyphenated": "6472-0077",
+    "bottle_id": "52368",
+    "date_sampled": "1405/06/29",
+    "oil_hours": "250",
+    "unit_hours": "20880",
+    "oil_added": "",
+    "oil_change_date": "1405/06/03",
+    "received_date": "1405/06/31",
+    "analyse_date": "1405/06/31",
+    "rating": "NNN"
+   }
+  ],
+  "meas": [
+   {
+    "title": "Wear Condition",
+    "label": "Iron",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "7.17",
+     "12.32",
+     "9.93",
+     "11.57"
+    ],
+    "top": 394.789
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Chromium",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "0.38",
+     "1.76",
+     "1.34",
+     "1.86"
+    ],
+    "top": 406.879
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Lead",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "1.05",
+     "4.31",
+     "3.25",
+     "4.08"
+    ],
+    "top": 418.969
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Copper",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "3.56",
+     "3.92",
+     "2.79",
+     "3.37"
+    ],
+    "top": 431.04900000000004
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Tin",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "0",
+     "0",
+     "0",
+     "0"
+    ],
+    "top": 443.139
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Aluminum",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "2.08",
+     "3.93",
+     "3.41",
+     "3.39"
+    ],
+    "top": 455.22900000000004
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Nickel",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "0",
+     "0",
+     "0",
+     "0"
+    ],
+    "top": 467.319
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Silver",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "0",
+     "0",
+     "0",
+     "0"
+    ],
+    "top": 479.409
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Molybdenum",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "33.63",
+     "0",
+     "0",
+     "0"
+    ],
+    "top": 491.499
+   },
+   {
+    "title": "Wear Condition",
+    "label": "Titanium",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "0",
+     "0",
+     "0",
+     "0"
+    ],
+    "top": 503.589
+   },
+   {
+    "title": "Wear Condition",
+    "label": "PQ",
+    "mu": "ASTM D8184 -----",
+    "vals": [
+     "18",
+     "17",
+     "23",
+     "16"
+    ],
+    "top": 515.6690000000001
+   },
+   {
+    "title": "Wear Condition",
+    "label": "TDPQ",
+    "mu": "ASTM D8184 -----",
+    "vals": [
+     "0.9",
+     "0.9",
+     "0.6",
+     "0.9"
+    ],
+    "top": 527.759
+   },
+   {
+    "title": "Oil Parameters",
+    "label": "Viscosity @ 100 C",
+    "mu": "ASTM D445 Cst",
+    "vals": [
+     "14.1",
+     "13.68",
+     "13.5",
+     "13.7"
+    ],
+    "top": 551.1890000000001
+   },
+   {
+    "title": "Contaminant parameters",
+    "label": "Water",
+    "mu": "Crackle Test -----",
+    "vals": [
+     "Negative",
+     "Negative",
+     "Negative",
+     "Negative"
+    ],
+    "top": 574.619
+   },
+   {
+    "title": "Contaminant parameters",
+    "label": "Sodium",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "5.89",
+     "6.99",
+     "5.59",
+     "5.2"
+    ],
+    "top": 586.709
+   },
+   {
+    "title": "Contaminant parameters",
+    "label": "Boron",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "41.16",
+     "1.5",
+     "2.77",
+     "5.37"
+    ],
+    "top": 598.789
+   },
+   {
+    "title": "Contaminant parameters",
+    "label": "Silicon",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "8.44",
+     "7.65",
+     "5.45",
+     "5.18"
+    ],
+    "top": 610.879
+   },
+   {
+    "title": "Contaminant parameters",
+    "label": "Vanadium",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "0",
+     "0",
+     "0",
+     "0"
+    ],
+    "top": 622.969
+   },
+   {
+    "title": "Additive Elements",
+    "label": "Magnesium",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "24.09",
+     "11.85",
+     "17.98",
+     "18.96"
+    ],
+    "top": 646.399
+   },
+   {
+    "title": "Additive Elements",
+    "label": "Calcium",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "3182",
+     "3157",
+     "3199",
+     "3189"
+    ],
+    "top": 658.489
+   },
+   {
+    "title": "Additive Elements",
+    "label": "Barium",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "0",
+     "0",
+     "0",
+     "0"
+    ],
+    "top": 670.579
+   },
+   {
+    "title": "Additive Elements",
+    "label": "Phosphorus",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "1145",
+     "1169",
+     "1158",
+     "1199"
+    ],
+    "top": 682.659
+   },
+   {
+    "title": "Additive Elements",
+    "label": "Zinc",
+    "mu": "ASTM D6595 PPM",
+    "vals": [
+     "1304",
+     "1328",
+     "1317",
+     "1354"
+    ],
+    "top": 694.749
+   }
+  ],
+  "start": 1,
+  "pages": 2
+ },
+ "flags": [
+  "HOURS_NOT_MONOTONIC"
+ ]
+}
