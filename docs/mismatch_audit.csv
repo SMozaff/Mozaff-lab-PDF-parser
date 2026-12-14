@@ -1,0 +1,10 @@
+Lab ID,Field,PDF value,Tracker value,Bucket,Suggested action,Evidence level,Verified by,Date
+64790232,Analysis date (Jalali),1405/07/11,1405/07/12,b,leave blank: operator decides (possible lab verbal correction),text-layer+image,parser text layer + page image (visual check),2026-12-12
+65040198,Al (ppm),9.46,6.46,b,fix tracker (digit typo likely),text-layer+image,parser text layer + page image (visual check),2026-12-12
+64820129,Oil change date (Jalali),1405/06/24,1405/06/19,b,leave blank: operator decides (possible lab verbal correction),text-layer+image,parser text layer + page image (visual check),2026-12-12
+64530126,Na (ppm),8.65,8.95,b,fix tracker (digit typo likely),text-layer+image,parser text layer + page image (visual check),2026-12-12
+64400160,Sample date (Jalali),1405/05/10,1405/05/09,b,leave blank: operator decides (possible lab verbal correction),text-layer+image,parser text layer + page image (visual check),2026-12-12
+65040202,Oil change date (Jalali),1405/07/13,1405/17/13,b,fix tracker (month 17 is impossible),text-layer+image,parser text layer + page image (visual check),2026-12-12
+64670056,SMR at sample (h),1797,54486,b,fix tracker (bottle ID 54486 sits in the SMR column),text-layer+image,parser text layer + page image (visual check),2026-12-12
+64670056,Bottle ID,54486,64486,b,fix tracker (digit typo likely),text-layer+image,parser text layer + page image (visual check),2026-12-12
+65040189,SMR at sample (h),25455,24455,b,fix tracker (digit typo likely),text-layer+image,parser text layer + page image (visual check),2026-12-12

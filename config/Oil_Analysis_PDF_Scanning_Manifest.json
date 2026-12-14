@@ -1,0 +1,1468 @@
+{
+ "manifest": {
+  "id": "tavankav_oil_analysis_report",
+  "version": "1.2",
+  "schema": "pdf-scan-pattern/1",
+  "purpose": "Machine-readable description of how to scan the Oil Analysis Report PDFs of the laboratory (footer: TAVANKAV.NET Co, contact@tavannet.com). No OCR. All text comes from the PDF text layer decoded through the embedded fonts, all structure from positions and drawn shapes.",
+  "derived_from": "5 sample PDFs (Copper Sarcheshme, Sechaun, D19, Choghart, Anomaly), 18 cases, 24 data pages observed",
+  "coordinate_system": {
+   "unit": "pt",
+   "origin": "top-left",
+   "x": "left to right",
+   "y": "top to bottom",
+   "page_size": [
+    595.5,
+    842.25
+   ],
+   "rotation": 0,
+   "tolerance": {
+    "x": 2.0,
+    "y": 1.5
+   },
+   "note": "All boxes are [x0,x1,y_min,y_max]. A char belongs to a box when its x0 is inside [x0,x1) and its vertical centre ((top+bottom)/2) is inside [y_min,y_max]."
+  },
+  "how_to_use": "Apply sections in this order: document_signature, text_decoding, page_classification, case_segmentation, page_header, top_block, device_status, ratings, sample_columns, sections, measurement_catalog, value_parsing, highlights, derived_fields, validation. Anything not matched is kept as raw extra data and flagged, never dropped."
+ },
+ "document_signature": {
+  "must_match": {
+   "page_size_tolerance_pt": 3,
+   "fonts": [
+    "Arial",
+    "Arial,Bold",
+    "Times New Roman,Bold"
+   ],
+   "font_type": "CID TrueType, Identity-H, embedded",
+   "title_text": "Oil Analysis Report",
+   "title_box": [
+    190,
+    410,
+    18,
+    45
+   ],
+   "section_band_fill_rgb": [
+    0.66,
+    0.92,
+    0.99
+   ],
+   "section_band_x": [
+    14,
+    582
+   ],
+   "section_band_height": 12
+  },
+  "on_mismatch": "Hold the whole file, report 'layout not recognised', write nothing."
+ },
+ "text_decoding": {
+  "problem": "The ToUnicode maps of these PDFs are lossy. Persian letters come out as wrong letters, and the wrong letters differ from file to file. Never use the ToUnicode text for Persian. The embedded font programs differ in every file (different glyph numbering), so no table may be shared between files.",
+  "steps": [
+   "1. For every char shown with a CID font, take its CID (the 2-byte code of Identity-H, which equals the glyph id).",
+   "2. Open the embedded font program of that char's font (FontDescriptor/FontFile2). Build a reverse map glyph id -> Unicode from the font's best cmap table. When several code points map to one glyph, keep the lowest code point. Cache per font object per file.",
+   "3. Replace each char by its decoded Unicode char. A glyph with no entry becomes U+FFFD and raises flag UNMAPPED_GLYPH.",
+   "4. Discard chars with x0 < 0 or x0 > page_width (hidden duplicate labels exist off the page, for example every row label appears a second time at x = -146).",
+   "5. Group chars into lines by vertical centre (3 pt buckets). Sort each line by x0 ascending. This is the visual string.",
+   "6. If the line has Arabic-script letters (U+0600-06FF, U+FB50-FDFF, U+FE70-FEFF): reverse the visual string first, then apply Unicode NFKC (reversing first keeps ligature glyphs such as lam-alef as one char until NFKC expands them in the right order), then swap the characters '(' and ')' with each other (brackets are drawn mirrored in right-to-left text), then reverse every run made of Latin letters, digits and the symbols % . < > / : @ - back so that they read left to right.",
+   "7. Letter normalisation: U+06BE to U+0647, U+064A to U+06CC, U+0643 to U+06A9, remove U+0640, collapse repeated spaces, trim.",
+   "8. Lines that contain no Arabic-script letter are used as the visual string unchanged (this is how Latin and number cells are read)."
+  ],
+  "drop_stream_sequence": {
+   "text": "Value",
+   "where": "x0 between 248 and 275 in the first row of a section (also directly after the first cell of the Magnesium row)",
+   "reason": "A stray label 'Value' is drawn over the first value cell of a section. In the text layer it is glued to the value (for example 22.81Value) or sits between the characters of a Persian cell. Remove the 5 consecutive chars V,a,l,u,e from the char stream BEFORE grouping into cells."
+  },
+  "test_vectors": [
+   {
+    "field": "device name",
+    "decoded": "دامپتراک"
+   },
+   {
+    "field": "device name",
+    "decoded": "بیل مکانیکی"
+   },
+   {
+    "field": "device name",
+    "decoded": "گریدر"
+   },
+   {
+    "field": "device name",
+    "decoded": "لودر"
+   },
+   {
+    "field": "oil producer",
+    "decoded": "کوماتسو"
+   },
+   {
+    "field": "oil producer",
+    "decoded": "نفت پارس"
+   },
+   {
+    "field": "sample port",
+    "decoded": "موتور"
+   },
+   {
+    "field": "job project",
+    "decoded": "چغارت"
+   },
+   {
+    "field": "job project",
+    "decoded": "معدن سه چاهون"
+   },
+   {
+    "field": "job project",
+    "decoded": "مس سرچشمه"
+   },
+   {
+    "field": "job project",
+    "decoded": "آنومالی شمالی"
+   },
+   {
+    "field": "job project",
+    "tokens_any_order": [
+     "معدن",
+     "D19"
+    ]
+   },
+   {
+    "field": "advice",
+    "decoded": "با توجه به نتایج آزمایش ادامه کار روغن و دستگاه بلامانع است."
+   }
+  ],
+  "known_quirk": "The ligature lam-alef must decode as the two letters lam then alef in logical order (بلامانع). If the output shows alef before lam (بالمانع), step 6 was done in the wrong order. Brackets: a sentence such as 'نفوذ آلاینده ها ( آب ، سدیم ، گرد و خاک )' must open with '(' before the first listed word; if it opens with ')' the bracket swap was skipped.",
+  "hard_rule": "The ToUnicode string of a CID font char is NEVER used as a fallback, a hint, or text memory input. If the font-cmap route yields U+FFFD for a run, that run is flagged UNMAPPED_GLYPH and the cell is left blank. It is not shown to the reviewer as text-memory source. Reported evidence (not yet re-verified per glyph): sample Sechaun pages 6-8, where ToUnicode is reported to yield Hebrew and Latin garbage."
+ },
+ "page_classification": {
+  "primary_signal": "page_header.lab_id (8 digits in its box). A page with no valid page_header.lab_id is UNKNOWN_PAGE. Every other classification decision depends only on this signal plus section-band presence.",
+  "data_page": {
+   "rule": "page_header.lab_id is valid AND at least 5 section bands (rect fill [0.66,0.92,0.99], x in [14,582], height 12) are present. A word matching ^\\d{4}-\\d{4}$ appears in the Lab ID row of the sample table.",
+   "primary_confirmations": [
+    "the word 'Header' sits inside the first band",
+    "the first band's title is centred (see sections.detect)"
+   ]
+  },
+  "chart_page": {
+   "rule": "page_header.lab_id is valid AND fewer than 5 section bands are present. The page is classified as a chart page even if no chart title is readable.",
+   "titles_confirmation_only": "One or more of Fe, PQ, Al, Si, VIS100, Na as chart titles (centred, size > 10). Used only to confirm the classification. Absence does not change the classification.",
+   "soft_flag": "If no title is found, flag CHART_TITLES_NOT_FOUND. The page remains a chart page.",
+   "stored": "page number only, linked to the case via page_header.lab_id"
+  },
+  "other": "Any page that does not satisfy data_page or chart_page, or whose page_header.lab_id is not valid, is held and flagged UNKNOWN_PAGE."
+ },
+ "case_segmentation": {
+  "key": "page_header.lab_id",
+  "rule": "Walk pages in order. A new case starts at every page whose page_header.lab_id differs from the previous page. A case = 1 data page + 0 or 1 chart page (a data page is always first). The 'Page N From M' counter counts pages of the whole file, not of the case: never use it to split.",
+  "observed": {
+   "cases_per_file": [
+    1,
+    3,
+    6,
+    6,
+    7
+   ],
+   "pages_per_case": [
+    1,
+    2
+   ]
+  },
+  "checks": [
+   "First page of every case must be a data page.",
+   "The Lab ID of the first column of the sample table (hyphen removed) must equal page_header.lab_id.",
+   "A Lab ID may not repeat non-consecutively in one file."
+  ]
+ },
+ "page_header": {
+  "note": "Printed at the top left of every page.",
+  "fields": {
+   "lab_id": {
+    "box": [
+     44,
+     82,
+     16,
+     27
+    ],
+    "regex": "^\\d{8}$",
+    "type": "text",
+    "label_box": [
+     14,
+     42,
+     16,
+     27
+    ],
+    "label": "Lab ID:",
+    "style": "bold, red"
+   },
+   "report_date_jalali": {
+    "box": [
+     44,
+     90,
+     25,
+     35
+    ],
+    "regex": "^\\d{4}/\\d{2}/\\d{2}$",
+    "type": "jalali_date"
+   },
+   "page_number": {
+    "box": [
+     44,
+     52,
+     34,
+     45
+    ],
+    "regex": "^\\d+$",
+    "type": "int"
+   },
+   "page_count": {
+    "box": [
+     72,
+     90,
+     34,
+     45
+    ],
+    "regex": "^\\d+$",
+    "type": "int",
+    "key": "file_page_count",
+    "note": "Number of pages in the whole file, as printed. Case page count is derived by Stage 2 (1 if the case has no chart page, 2 if it does)."
+   }
+  },
+  "footer_lab_id": {
+   "box": [
+    500,
+    590,
+    760,
+    830
+   ],
+   "use": "cross-check only; equals page_header.lab_id"
+  }
+ },
+ "top_block": {
+  "note": "Two yellow cards under the title. Left card = Device Information, right card = Oil Information. Rows are 9.6 pt apart. Labels are Latin, values are Latin or Persian (decode as in text_decoding).",
+  "row_centres_y": {
+   "name": 82.65,
+   "producer": 92.25,
+   "model_type": 101.85,
+   "hours": 111.45,
+   "port_capacity": 121.05,
+   "project_add": 130.65,
+   "band_half_height": 4.6
+  },
+  "fields": {
+   "code": {
+    "label": "Code :",
+    "box": [
+     56,
+     262,
+     51.5,
+     61
+    ],
+    "type": "text",
+    "regex": "^[A-Z0-9]+(-[A-Z0-9]+)+$"
+   },
+   "customer_name": {
+    "label": "Customer Name:",
+    "box": [
+     334,
+     488,
+     51.5,
+     61
+    ],
+    "type": "text",
+    "decode": true
+   },
+   "device_name": {
+    "label": "Name:",
+    "box": [
+     92,
+     262,
+     78.0,
+     87.3
+    ],
+    "type": "text",
+    "decode": true,
+    "tracker": "Equipment description (with model)"
+   },
+   "device_producer": {
+    "label": "Producer:",
+    "box": [
+     92,
+     262,
+     87.7,
+     96.9
+    ],
+    "type": "text",
+    "decode": true
+   },
+   "device_model": {
+    "label": "Model:",
+    "box": [
+     92,
+     262,
+     97.3,
+     106.5
+    ],
+    "type": "text",
+    "optional": true,
+    "note": "blank on some cases (dumpers, trucks)"
+   },
+   "device_hours": {
+    "label": "Hours:",
+    "box": [
+     92,
+     262,
+     106.9,
+     116.1
+    ],
+    "type": "number",
+    "note": "equals sample table Unit Hours of the first column"
+   },
+   "sample_port": {
+    "label": "SamplePort:",
+    "box": [
+     92,
+     262,
+     116.5,
+     125.7
+    ],
+    "type": "text",
+    "decode": true,
+    "tracker": "Sampling system"
+   },
+   "job_project": {
+    "label": "JobProject:",
+    "box": [
+     92,
+     262,
+     126.1,
+     135.3
+    ],
+    "type": "text",
+    "decode": true,
+    "tracker": "Site (via site_lookup)"
+   },
+   "oil_name": {
+    "label": "Name:",
+    "box": [
+     332,
+     488,
+     78.0,
+     87.3
+    ],
+    "type": "text",
+    "decode": true,
+    "optional": true
+   },
+   "oil_producer": {
+    "label": "Producer:",
+    "box": [
+     332,
+     488,
+     87.7,
+     96.9
+    ],
+    "type": "text",
+    "decode": true,
+    "optional": true
+   },
+   "oil_type": {
+    "label": "Type:",
+    "box": [
+     332,
+     488,
+     97.3,
+     106.5
+    ],
+    "type": "text",
+    "regex": "^\\d{1,2}W-?\\d{2}$",
+    "tracker": "Oil grade"
+   },
+   "oil_hours": {
+    "label": "Hours:",
+    "box": [
+     332,
+     488,
+     106.9,
+     116.1
+    ],
+    "type": "number",
+    "note": "equals sample table Oil Hours of the first column"
+   },
+   "oil_capacity": {
+    "label": "OilCapacity:",
+    "box": [
+     332,
+     488,
+     116.5,
+     125.7
+    ],
+    "type": "number"
+   },
+   "oil_add": {
+    "label": "Oil Add:",
+    "box": [
+     332,
+     488,
+     126.1,
+     135.3
+    ],
+    "type": "number",
+    "optional": true,
+    "note": "equals sample table Oil Added of the first column"
+   }
+  },
+  "oil_brand_rule": "oil_brand_printed = oil_name if not blank, otherwise oil_producer. oil_brand = brand_lookup[(site, printed)], else brand_lookup[('*', printed)], else printed (flag BRAND_NOT_IN_LOOKUP).",
+  "advice": {
+   "box": [
+    33,
+    590,
+    178,
+    204
+   ],
+   "type": "text",
+   "decode": true,
+   "multi_line": true,
+   "tracker": "Lab recommendation",
+   "note": "right aligned, bold"
+  },
+  "observation": {
+   "box": [
+    33,
+    590,
+    206,
+    262
+   ],
+   "type": "text",
+   "decode": true,
+   "multi_line": true,
+   "join_lines_with": " ",
+   "note": "stored in RawData only"
+  },
+  "info": {
+   "box": [
+    40,
+    430,
+    142,
+    166
+   ],
+   "type": "text",
+   "decode": true,
+   "optional": true,
+   "observed_non_empty": false,
+   "note": "approximate box, never seen non-empty"
+  }
+ },
+ "device_status": {
+  "text": {
+   "font": "Times New Roman,Bold",
+   "min_size": 15,
+   "box": [
+    488,
+    580,
+    80,
+    140
+   ],
+   "rule": "Collect chars of this font with size >= 15, sort by x0, concatenate. Letters are drawn one by one along a diagonal.",
+   "expected": [
+    "Normal",
+    "Caution",
+    "Warning"
+   ]
+  },
+  "shape": {
+   "box": [
+    488,
+    580,
+    48,
+    142
+   ],
+   "colors": {
+    "[0,1,0]": "Normal (circle)",
+    "[1,1,0]": "Caution (triangle)",
+    "[1,0,0]": "Warning (not observed, assumed)"
+   }
+  },
+  "use": "Source of 'Lab status' for the CURRENT sample (column 1). Evidence: Lab ID 65040193 has rating letters N,C,N and Device Status Normal, and the tracker holds Normal.",
+  "mismatch_flag": "STATUS_LETTER_DISAGREES (information only)"
+ },
+ "ratings": {
+  "note": "Twelve round marks in a row under the Oil/Wear/Cont. captions: 4 sample groups x 3 marks, in the same x-order as the sample columns. A sample that does not exist has no marks at all.",
+  "captions_y": [
+   264,
+   274
+  ],
+  "marks_y": [
+   274,
+   292
+  ],
+  "groups_x": [
+   [
+    232,
+    306
+   ],
+   [
+    308,
+    384
+   ],
+   [
+    386,
+    462
+   ],
+   [
+    466,
+    545
+   ]
+  ],
+  "mark_slot_width": 24.0,
+  "mark_order": [
+   "oil",
+   "wear",
+   "contamination"
+  ],
+  "letter": {
+   "font": "Arial,Bold",
+   "size": 8.9,
+   "values": {
+    "N": "Normal",
+    "C": "Caution / Borderline",
+    "W": "Warning"
+   }
+  },
+  "shape_fill": {
+   "[0,1,0]": "N (circle)",
+   "[1,1,0]": "C (triangle)",
+   "[1,0,0]": "W (assumed)"
+  },
+  "rule": "Read the letter chars inside each group; assign to slot by x0 (group_x0 + 24*k). A group with no letters = sample not present. Per-sample letters are stored raw. The tracker status follows lab_status_rule. If a letter and its shape colour disagree, flag RATING_SHAPE_MISMATCH and trust the letter.",
+  "tracker_status_text": {
+   "N": "Normal",
+   "C": "Caution / Borderline",
+   "W": "Warning",
+   "Normal": "Normal",
+   "Caution": "Caution / Borderline",
+   "Warning": "Warning"
+  },
+  "lab_status_rule": {
+   "current_sample": "Device Status text mapped through tracker_status_text (Normal, Caution -> Caution / Borderline, Warning).",
+   "history_samples": "Worst letter of that sample's own three marks (N < C < W) mapped through tracker_status_text.",
+   "info_flag": "STATUS_LETTER_DISAGREES when the current sample's worst letter differs from Device Status (seen on 65040193 and 65040196)."
+  }
+ },
+ "sample_columns": {
+  "note": "The table under the band titled 'Header'. Column 1 = the sample this case is about. Columns 2-4 = up to three older samples of the same machine.",
+  "band": "Header",
+  "label_x": [
+   15,
+   120
+  ],
+  "rows": {
+   "Lab ID": {
+    "y_top": 306,
+    "key": "lab_id_hyphenated",
+    "regex": "^\\d{4}-\\d{4}$",
+    "normalise": "remove '-' -> 8 digits"
+   },
+   "Bottel ID": {
+    "y_top": 314.5,
+    "key": "bottle_id",
+    "regex": "^\\d+$"
+   },
+   "Date Sampled": {
+    "y_top": 323,
+    "key": "date_sampled",
+    "type": "jalali_date"
+   },
+   "Oil Hours": {
+    "y_top": 331.5,
+    "key": "oil_hours",
+    "type": "number"
+   },
+   "Unit Hours": {
+    "y_top": 340,
+    "key": "unit_hours",
+    "type": "number"
+   },
+   "Oil Added": {
+    "y_top": 348.5,
+    "key": "oil_added",
+    "type": "number",
+    "blank_allowed": true
+   },
+   "Oil Change Date": {
+    "y_top": 357,
+    "key": "oil_change_date",
+    "type": "jalali_date",
+    "blank_allowed": true,
+    "blank_tokens": [
+     "/ /",
+     "//"
+    ]
+   },
+   "Recived Date": {
+    "y_top": 365.5,
+    "key": "received_date",
+    "type": "jalali_date",
+    "note": "lab spelling"
+   },
+   "Analyse Date": {
+    "y_top": 374,
+    "key": "analyse_date",
+    "type": "jalali_date"
+   }
+  },
+  "row_pitch": 8.5,
+  "locate_rows": "Find rows by their label text in x [15,120], not by y alone; y_top is only a hint (tolerance 3 pt).",
+  "column_anchors": {
+   "how": "Anchors are the x0 of the words that match ^\\d{4}-\\d{4}$ in the Lab ID row. Typical anchors: 239, 313, 391, 471 (spacing 73 to 80 pt, so never hard-code).",
+   "assign": "A char or word belongs to column i when x0 >= anchor_i - 8 and x0 < anchor_(i+1) - 8. For the last column the upper limit is anchor + 90. Cells with no chars are blank (never shifted left).",
+   "number_of_samples": "count of anchors (1 to 4)"
+  },
+  "checks": [
+   "Lab ID column 1 equals page_header.lab_id.",
+   "Unit Hours column 1 equals top_block.device_hours; Oil Hours column 1 equals top_block.oil_hours.",
+   "Unit Hours should decrease from left to right (older samples have fewer hours); a violation raises HOURS_NOT_MONOTONIC (seen: 21128, 1499, 20880).",
+   "Date Sampled is not after Recived Date; Oil Change Date is not after Date Sampled. Reference trigger: 65040201 column 2 (Sampled 1405/08/29, Recived 1405/06/31). The printed date is stored exactly as printed and flagged DATE_ORDER; it is never corrected."
+  ],
+  "history_records": {
+   "in_raw_data": "Columns 2..4 are always written to RawData with is_history=true.",
+   "already_in_tracker_visible": "If the history Lab ID is already present in the tracker, the RawData record carries already_in_tracker=true. Merge still skips it silently.",
+   "preselected_for_merge": false
+  }
+ },
+ "sections": {
+  "detect": "Section bands are filled rectangles with fill [0.66,0.92,0.99], x [14,582], height 12. Sort by top. Band 0 is 'Header' (sample_columns). Bands 1..N carry a title that is right-aligned at x > 450. Band 0's title ('Header') is centred inside the band, its word x-range is within [280,315]. The band x-position is not a signal for classification; it is a signal for reading the title.",
+  "order": [
+   "Header",
+   "Wear Condition",
+   "Oil Parameters",
+   "Contaminant parameters",
+   "Additive Elements",
+   "Additional Tests"
+  ],
+  "required": [
+   "Header",
+   "Wear Condition",
+   "Oil Parameters",
+   "Contaminant parameters",
+   "Additive Elements"
+  ],
+  "optional": [
+   "Additional Tests"
+  ],
+  "region": "Rows of a section lie between band.bottom and the next band.top. The last section ends at y = 760 (above the footer legend).",
+  "sub_header": "First text line under each band (except Header) reads 'Method  Unit  Result' at x about 156, 210, 250. Skip it.",
+  "stray_value_row": "A lone 'Value' word at x 250 sits just above the first row of a section (removed by text_decoding.drop_stream_sequence).",
+  "row_pitch": 12.1,
+  "row_cells": {
+   "label": {
+    "x": [
+     15,
+     145
+    ],
+    "note": "words may be several (Viscosity @ 100 C). Use words with x0 >= 0 only."
+   },
+   "method_unit": {
+    "x": [
+     145,
+     236
+    ],
+    "split": "The method and unit are sometimes glued ('D6595PPM', 'D8184-----', 'D7686%') and sometimes spaced ('D445 Cst'). Join the chars, then match ^(?:ASTM\\s*)?(D\\d+)\\s*(PPM|-----|Cst|%)?$ . Method = 'ASTM ' + D-number, unit = group 2. The Water row has 'Crackle Test' as method and '-----' as unit."
+   },
+   "values": {
+    "x": [
+     236,
+     560
+    ],
+    "assign": "by column anchors from sample_columns"
+   }
+  },
+  "unknown_rows": "A row whose label is not in measurement_catalog is stored as an extra measurement with its section, label, method, unit and the four raw values, and flagged UNKNOWN_LABEL."
+ },
+ "measurement_catalog": {
+  "note": "Every row observed on the sample PDFs. Row order inside a section is the printed order. Rows are matched by label text, never by position.",
+  "rows": [
+   {
+    "section": "Wear Condition",
+    "label": "Iron",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Iron",
+    "kind": "number",
+    "tracker_columns": [
+     "Fe (ppm)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Chromium",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Chromium",
+    "kind": "number",
+    "tracker_columns": [
+     "Cr (ppm)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Lead",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Lead",
+    "kind": "number",
+    "tracker_columns": [
+     "Pb (ppm)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Copper",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Copper",
+    "kind": "number",
+    "tracker_columns": [
+     "Cu (ppm)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Tin",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Tin",
+    "kind": "number",
+    "tracker_columns": [
+     "Sn (ppm)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Aluminum",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Aluminum",
+    "kind": "number",
+    "tracker_columns": [
+     "Al (ppm)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Nickel",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Nickel",
+    "kind": "number",
+    "tracker_columns": [
+     "Ni (ppm)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Silver",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Silver",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Molybdenum",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Molybdenum",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Wear Condition",
+    "label": "Titanium",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Titanium",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Wear Condition",
+    "label": "PQ",
+    "method": "ASTM D8184",
+    "unit": "-----",
+    "key": "PQ",
+    "kind": "number",
+    "tracker_columns": [
+     "PQ (source unit)"
+    ]
+   },
+   {
+    "section": "Wear Condition",
+    "label": "TDPQ",
+    "method": "ASTM D8184",
+    "unit": "-----",
+    "key": "TDPQ",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Oil Parameters",
+    "label": "Viscosity @ 40 C",
+    "method": "ASTM D445",
+    "unit": "Cst",
+    "key": "Viscosity40",
+    "kind": "number",
+    "tracker_columns": [
+     "Viscosity 40 C (cSt)"
+    ],
+    "optional": true,
+    "note": "present only on some cases; often only in one column"
+   },
+   {
+    "section": "Oil Parameters",
+    "label": "Viscosity @ 100 C",
+    "method": "ASTM D445",
+    "unit": "Cst",
+    "key": "Viscosity100",
+    "kind": "number",
+    "tracker_columns": [
+     "Viscosity 100 C (cSt)",
+     "Viscosity (source temperature unspecified)"
+    ]
+   },
+   {
+    "section": "Contaminant parameters",
+    "label": "Water",
+    "method": "Crackle Test",
+    "unit": "-----",
+    "key": "Water",
+    "kind": "text",
+    "tracker_columns": [
+     "Water test"
+    ],
+    "note": "Persian word or a printed limit such as %0.1<<"
+   },
+   {
+    "section": "Contaminant parameters",
+    "label": "Sodium",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Sodium",
+    "kind": "number",
+    "tracker_columns": [
+     "Na (ppm)"
+    ]
+   },
+   {
+    "section": "Contaminant parameters",
+    "label": "Boron",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Boron",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Contaminant parameters",
+    "label": "Silicon",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Silicon",
+    "kind": "number",
+    "tracker_columns": [
+     "Si (ppm)"
+    ]
+   },
+   {
+    "section": "Contaminant parameters",
+    "label": "Vanadium",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Vanadium",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Additive Elements",
+    "label": "Magnesium",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Magnesium",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Additive Elements",
+    "label": "Calcium",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Calcium",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Additive Elements",
+    "label": "Barium",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Barium",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Additive Elements",
+    "label": "Phosphorus",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Phosphorus",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Additive Elements",
+    "label": "Zinc",
+    "method": "ASTM D6595",
+    "unit": "PPM",
+    "key": "Zinc",
+    "kind": "number",
+    "tracker_columns": []
+   },
+   {
+    "section": "Additional Tests",
+    "label": "Soot Determination",
+    "method": "ASTM D7686",
+    "unit": "%",
+    "key": "Soot",
+    "kind": "number",
+    "tracker_columns": [
+     "Soot (source unit)"
+    ],
+    "optional": true,
+    "note": "section Additional Tests exists only on some cases; values may be present in later columns only"
+   }
+  ],
+  "tracker_columns_without_pdf_pattern": {
+   "K (ppm)": "no row observed; filled only if a row labelled Potassium appears",
+   "TAN (source unit)": "no row observed",
+   "TBN (source unit)": "no row observed",
+   "Fuel contamination": "no row observed",
+   "Service interval (h)": "not on the PDF",
+   "Source actions": "not on the PDF",
+   "Latest retained per asset/system": "not on the PDF",
+   "General Remarks": "hand-written in the tracker"
+  },
+  "tracker_columns_from_other_sections": {
+   "Sample date (Jalali)": "sample_columns.date_sampled",
+   "SMR at sample (h)": "sample_columns.unit_hours",
+   "Oil hours at sample (h)": "sample_columns.oil_hours",
+   "Lab ID": "sample_columns.lab_id",
+   "Bottle ID": "sample_columns.bottle_id",
+   "Oil top-up (source units)": "sample_columns.oil_added (blank -> 0)",
+   "Oil change date (Jalali)": "sample_columns.oil_change_date",
+   "Analysis date (Jalali)": "sample_columns.analyse_date",
+   "Oil grade": "top_block.oil_type",
+   "Oil brand": "top_block.oil_brand_rule",
+   "Sampling system": "top_block.sample_port",
+   "Site": "top_block.job_project via site_lookup",
+   "Equipment description": "top_block.device_name + ' ' + device_model",
+   "Lab recommendation": "top_block.advice",
+   "Lab status": "ratings.lab_status_rule (current sample = Device Status; history = worst letter)"
+  }
+ },
+ "value_parsing": {
+  "number": {
+   "regex": "^-?\\d+(\\.\\d+)?$",
+   "strip": "remove the glued word Value, spaces, thousands separators",
+   "examples": [
+    "0",
+    "2.71",
+    "3124",
+    "13.85"
+   ],
+   "keep_as": "decimal text exactly as printed (no rounding, no trailing zeros added)"
+  },
+  "blank": "A cell with no chars is blank. Blank is never 0 (the oil_added rule is applied later by the merge, not by the parser).",
+  "text": {
+   "rule": "Decode the cell with text_decoding (glyph decoding, visual x order, spaces collapsed). Never use the ToUnicode text.",
+   "water_negative": {
+    "decoded_equals": "منفی",
+    "stored_as": "Negative",
+    "note": "The tracker column 'Water test' holds the word Negative in 477 rows."
+   },
+   "limit_text": {
+    "regex": "^%?\\d+(\\.\\d+)?\\s*[<>]{1,2}$",
+    "handling": "Decoded glyphs in x order read '%0.1 <<'. Remove inner spaces and store '%0.1<<' (the tracker stores %0.1<<)."
+   },
+   "other": "Any other text is stored as printed and flagged TEXT_RESULT."
+  },
+  "jalali_date": {
+   "regex": "^\\d{4}/\\d{2}/\\d{2}$",
+   "validate": "month 1-12; day 1-31 for months 1-6, 1-30 for months 7-11, 1-29 or 1-30 for month 12; year 1300-1500",
+   "blank_tokens": [
+    "/ /",
+    "//",
+    ""
+   ],
+   "keep_as": "text YYYY/MM/DD"
+  },
+  "tracker_conventions": {
+   "water_test_values": "Negative or the printed limit text such as %0.1<<",
+   "lab_status": {
+    "N": "Normal",
+    "C": "Caution / Borderline",
+    "W": "Warning"
+   }
+  }
+ },
+ "highlights": {
+  "note": "Coloured fills behind some value cells. They carry the lab's alert level but their meaning is unconfirmed, so they are stored as raw data only and never used in a rule.",
+  "fills": {
+   "[1,1,0]": "yellow",
+   "[1,0.5,0]": "orange",
+   "[1,0,0]": "red"
+  },
+  "ignore_fills": {
+   "[0.66,0.92,0.99]": "section band",
+   "[1,1,0.88]": "Advice/Observation caption box"
+  },
+  "cell_rule": "A highlight rect (width about 63, height about 11.5) belongs to the row whose label top is within 2 pt of rect.top + 1, and to the column whose anchor is within 4 pt of rect.x0 + 2. Store: lab_id, section, label, column index, colour name.",
+  "observed_examples": "yellow on Lead 16.17 and 12.55, orange on Lead 22 and Silicon 35.08, red on a water limit text",
+  "decision": "Highlights are raw data only. They are never used to derive lab_status, sample_status, or any rule. When a highlight and the printed rating letter conflict, no flag is raised. The letter is the source of truth. Reference case: 65040202 column 3 (yellow on Iron/Chromium/Aluminum/PQ, orange on Silicon; rating letters N N N)."
+ },
+ "derived_fields": {
+  "lab_id": {
+   "from": [
+    "page_header.lab_id",
+    "sample_columns.Lab ID"
+   ],
+   "rule": "8 digits, hyphen removed."
+  },
+  "site_key": {
+   "from": "top_block.job_project",
+   "rule": "Compare as a set of tokens after decoding and normalisation (token order is unreliable for mixed Persian and Latin text). Look up in config site_lookup. Observed: 'چغارت'=Choghart, 'معدن سه چاهون'=Sechaun, 'مس سرچشمه'=Copper Sarcheshme, 'آنومالی شمالی'=Anomaly, tokens {'معدن','D19'}=D19. No match: Site blank, flag SITE_UNKNOWN."
+  },
+  "code_parts": {
+   "from": "top_block.code",
+   "rule": "Split at '-'. First token = customer prefix (SHAHDAB, SHAHDABAN). Last token ENG is dropped. Remaining tokens: numeric tokens in order, letter tokens in order. The FIRST numeric token is the unit number, a SECOND numeric token is the model number.",
+   "examples": {
+    "SHAHDAB-249-ENG": {
+     "unit": "249"
+    },
+    "SHAHDAB-19-BIL-ENG": {
+     "unit": "19",
+     "type": "BIL"
+    },
+    "SHAHDAB-2-850-BIL-ENG": {
+     "unit": "2",
+     "model": "850",
+     "type": "BIL"
+    },
+    "SHAHDAB-5-BIL-1250-ENG": {
+     "unit": "5",
+     "model": "1250",
+     "type": "BIL"
+    },
+    "SHAHDABAN-3-1250-B-ENG": {
+     "unit": "3",
+     "model": "1250",
+     "type": "B"
+    },
+    "SHAHDAB-107-ENG": {
+     "unit": "107"
+    }
+   }
+  },
+  "model_digits": {
+   "from": "top_block.device_model",
+   "rule": "Digits of the printed model (PC850-8 -> 850, GD 825 A-2 -> 825, HD785-7 -> 785, 1250-11 -> 1250). Used only as tie-break for asset matching."
+  },
+  "oil_brand": "see top_block.oil_brand_rule",
+  "equipment_description": "device_name + ' ' + device_model when model is present, else device_name",
+  "sample_records": "One record per sample column. Column 1 takes the top-block, advice, observation, device status and rating data of the case. Columns 2-4 take only the sample table, the measurements of their column and their own rating letters, and are marked history.",
+  "lab_status": "see ratings.lab_status_rule",
+  "asset_code": {
+   "rule": "Resolved by derived_fields.asset_resolution (priority, tie-break and memory). This entry keeps only the tracker evidence.",
+   "tracker_evidence": {
+    "SHAHDAB-107-ENG": "107",
+    "SHAHDAB-19-BIL-ENG": "19-1250",
+    "SHAHDAB-14-BIL-ENG": "14-1250",
+    "SHAHDAB-154-DAM-ENG": "154",
+    "SHAHDAB-5-BIL-1250-ENG": "1250-5",
+    "SHAHDAB-15-BIL-ENG": "1250-15",
+    "SHAHDAB-714-DAM-ENG": "714",
+    "SHAHDAB-21-LO-ENG": "21-WA600",
+    "SHAHDAB-249-ENG": "249-465",
+    "SHAHDAB-16-DAM-ENG": "16-465",
+    "SHAHDAB-2-850-BIL-ENG": "850-2 (شهداب) (also 2-850 exists: ambiguous)",
+    "SHAHDAB-1-GR-ENG": "1-825 (also 01-825 exists: ambiguous)"
+   }
+  },
+  "asset_resolution": {
+   "unit_from_code": "First numeric token of top_block.code split at '-'.",
+   "model_digits_priority": [
+    "top_block.device_model",
+    "top_block.code"
+   ],
+   "candidate_rule": "Tracker asset codes at the same site, split at dashes and spaces, where one token equals the unit number (leading zeros ignored).",
+   "tie_break": "Filters apply in order: the model digits from priority[0], then priority[1]. A filter that matches one candidate narrows the set to that candidate. A filter that matches none leaves the set unchanged. After both filters: one candidate, fill it; more than one, ASSET_AMBIGUOUS. So ASSET_UNMATCHED arises only when the unit filter itself yields zero candidates, never from a model filter.",
+   "single_candidate": "Fill it.",
+   "zero_candidates": "Blank + ASSET_UNMATCHED.",
+   "asset_memory": "Review-window choice of (site, code_text) is stored in config and resolved from then on.",
+   "priority1_note": "priority[1] (the model number in the Code) may never fire on the sample set: device_model is blank only on the *-DAM-ENG cases, whose Codes carry no model token either. It is kept because it is cheap and the rule is explicit; it is untested against real PDFs."
+  }
+ },
+ "validation": {
+  "hold_file": [
+   "LAYOUT_NOT_RECOGNISED",
+   "NO_DATA_PAGE",
+   "LAB_ID_MISMATCH_PAGE_HEADER_VS_TABLE"
+  ],
+  "flag_case": [
+   "UNMAPPED_GLYPH",
+   "UNKNOWN_LABEL",
+   "UNKNOWN_PAGE",
+   "CHART_TITLES_NOT_FOUND",
+   "SITE_UNKNOWN",
+   "HOURS_NOT_MONOTONIC",
+   "DATE_ORDER",
+   "DATE_INVALID",
+   "STATUS_LETTER_DISAGREES",
+   "RATING_SHAPE_MISMATCH",
+   "NON_NUMERIC_VALUE",
+   "TEXT_RESULT",
+   "TOP_BLOCK_VS_TABLE_MISMATCH",
+   "DUPLICATE_LAB_ID_IN_FILE",
+   "DUPLICATE_LAB_ID_IN_BATCH",
+   "MULTI_DATE_FILE",
+   "MISSING_REQUIRED_SECTION",
+   "MISSING_REQUIRED_ROW",
+   "ASSET_UNMATCHED",
+   "ASSET_AMBIGUOUS",
+   "MEASUREMENT_CONTRADICTION",
+   "BRAND_NOT_IN_LOOKUP"
+  ],
+  "required_rows": [
+   "Iron",
+   "Chromium",
+   "Lead",
+   "Copper",
+   "Tin",
+   "Aluminum",
+   "Nickel",
+   "Silver",
+   "Molybdenum",
+   "Titanium",
+   "PQ",
+   "TDPQ",
+   "Viscosity @ 100 C",
+   "Water",
+   "Sodium",
+   "Boron",
+   "Silicon",
+   "Vanadium",
+   "Magnesium",
+   "Calcium",
+   "Barium",
+   "Phosphorus",
+   "Zinc"
+  ],
+  "acceptance_test": "For each sample column, the number of non-blank values in required_rows must equal the number printed; a row missing in a column that has a Lab ID raises MISSING_REQUIRED_ROW."
+ },
+ "output_schema": {
+  "cases_sheet": {
+   "one_row_per": "sample record (current and history)",
+   "columns": [
+    "Lab ID",
+    "Is history",
+    "Source file",
+    "Source serial",
+    "Starting page",
+    "Page count",
+    "Report date (Jalali)",
+    "Code",
+    "Customer name",
+    "Job project (decoded)",
+    "Device name (decoded)",
+    "Device producer (decoded)",
+    "Device model",
+    "Oil name (decoded)",
+    "Oil producer (decoded)",
+    "Oil type",
+    "Oil capacity",
+    "Device status",
+    "Rating Oil",
+    "Rating Wear",
+    "Rating Cont.",
+    "Sample status",
+    "Advice (decoded)",
+    "Observation (decoded)",
+    "Flags"
+   ],
+   "then": "all tracker headers of the sheet 'Oil samples', in tracker order, filled from this manifest",
+   "extra": "every measurement of the case as its own column named Measurement (Method, Unit), so no printed value is lost"
+  },
+  "measurements_sheet": {
+   "columns": [
+    "Lab ID",
+    "PDF Serial Number",
+    "PDF Starting Page",
+    "Measurement",
+    "Method",
+    "Reported unit",
+    "Reported value",
+    "Section",
+    "Highlight"
+   ],
+   "one_row_per": "Lab ID x printed row, every row of the case including Iron, Magnesium and Water"
+  },
+  "flags_sheet": {
+   "columns": [
+    "Lab ID",
+    "Flag",
+    "Where",
+    "Detail"
+   ]
+  }
+ },
+ "config_seeds": {
+  "note": "Starting contents of the config workbook. Everything here was seen in the sample files and the tracker. Unknown entries are never guessed: the case is flagged and the entry is added in review.",
+  "site_lookup": {
+   "match": "all tokens of the row must be present among the tokens of the decoded job_project (token order ignored)",
+   "rows": [
+    {
+     "site": "Choghart",
+     "tokens": [
+      "چغارت"
+     ]
+    },
+    {
+     "site": "Sechaun",
+     "tokens": [
+      "معدن",
+      "سه",
+      "چاهون"
+     ]
+    },
+    {
+     "site": "Copper Sarcheshme",
+     "tokens": [
+      "مس",
+      "سرچشمه"
+     ]
+    },
+    {
+     "site": "Anomaly",
+     "tokens": [
+      "آنومالی",
+      "شمالی"
+     ]
+    },
+    {
+     "site": "D19",
+     "tokens": [
+      "D19"
+     ]
+    }
+   ]
+  },
+  "brand_lookup": [
+   {
+    "site": "D19",
+    "printed": "نفت پارس",
+    "brand": "پارس"
+   },
+   {
+    "site": "Choghart",
+    "printed": "پارس سوپر پایدار",
+    "brand": "پارس"
+   },
+   {
+    "site": "Sechaun",
+    "printed": "پارس سوپر پایدار",
+    "brand": "پارس سوپر پایدار"
+   },
+   {
+    "site": "*",
+    "printed": "کوماتسو",
+    "brand": "کوماتسو"
+   }
+  ],
+  "sampling_system": [
+   {
+    "printed": "موتور",
+    "tracker": "موتور"
+   }
+  ],
+  "asset_memory": [],
+  "oil_grade": "copied as printed (the tracker holds both 15W40 and 15w40; comparisons ignore case)"
+ },
+ "reader_contract": {
+  "note": "What the Reader layer must hand to the Parser, so the PDF library can be replaced without touching this manifest.",
+  "per_char": [
+   "decoded text (after text_decoding steps 1-3)",
+   "fontname",
+   "size",
+   "x0",
+   "x1",
+   "top",
+   "bottom",
+   "stream index"
+  ],
+  "per_rect": [
+   "x0",
+   "x1",
+   "top",
+   "bottom",
+   "fill colour rgb"
+  ],
+  "per_curve": [
+   "x0",
+   "x1",
+   "top",
+   "bottom",
+   "fill colour rgb",
+   "stroke only flag"
+  ],
+  "verified_with": "pdfminer.six via pdfplumber for chars, rects and curves, and fontTools for the embedded font cmap. The glyph id of each char is the CID (Identity-H).",
+  "alternative": "PyMuPDF page.get_texttrace() exposes the glyph id of every char and doc.extract_font() the embedded font. Use only if it reproduces the 765/9 audit result (blueprint section 13)."
+ },
+ "verification": {
+  "method": "A reference parser written only from this manifest was run on the 5 sample PDFs and its output compared with the tracker rows holding the same Lab IDs.",
+  "results": {
+   "pages": 34,
+   "cases": 18,
+   "case_splits_correct": 18,
+   "sample_columns_parsed": 72,
+   "sample_columns_with_tracker_row": 45,
+   "values_equal_to_tracker": 756,
+   "values_different": 9,
+   "values_tracker_lacks_but_pdf_has": {
+    "Fe (ppm)": 25,
+    "Water test": 26,
+    "Viscosity 100 C (cSt)": 17,
+    "Bottle ID": 14,
+    "Analysis date (Jalali)": 5,
+    "Viscosity (source temperature unspecified)": 5,
+    "Soot (source unit)": 1
+   },
+   "comparable_cells_both_sides": 765,
+   "both_blank": 2,
+   "gap_total": 93,
+   "note": "Restated figures per audit_summary.md. The earlier 764/773 and 95 counts are superseded: different denominator, unmapped منفی, and '/ /' placeholders counted as gaps (63630127 and 63740047, oil change date, are both-blank). Per-row detail of the 9 divergences is duplicated in reference_test_cases.tracker_answer_key_divergences as the regression key; that block is authoritative for parser regression tests."
+  },
+  "values_different_detail": [
+   {
+    "lab_id": "65040198",
+    "column": "Al (ppm)",
+    "pdf": "9.46",
+    "tracker": "6.46"
+   },
+   {
+    "lab_id": "65040189",
+    "column": "SMR at sample (h)",
+    "pdf": "25455",
+    "tracker": "24455"
+   },
+   {
+    "lab_id": "65040202",
+    "column": "Oil change date (Jalali)",
+    "pdf": "1405/07/13",
+    "tracker": "1405/17/13 (month 17 is impossible)"
+   },
+   {
+    "lab_id": "64670056",
+    "column": "SMR at sample (h)",
+    "pdf": "1797",
+    "tracker": "54486 (this is the bottle number)"
+   },
+   {
+    "lab_id": "64670056",
+    "column": "Bottle ID",
+    "pdf": "54486",
+    "tracker": "64486"
+   },
+   {
+    "lab_id": "64530126",
+    "column": "Na (ppm)",
+    "pdf": "8.65",
+    "tracker": "8.95"
+   },
+   {
+    "lab_id": "64790232",
+    "column": "Analysis date (Jalali)",
+    "pdf": "1405/07/11",
+    "tracker": "1405/07/12"
+   },
+   {
+    "lab_id": "64820129",
+    "column": "Oil change date (Jalali)",
+    "pdf": "1405/06/24",
+    "tracker": "1405/06/19"
+   },
+   {
+    "lab_id": "64400160",
+    "column": "Sample date (Jalali)",
+    "pdf": "1405/05/10",
+    "tracker": "1405/05/09"
+   }
+  ],
+  "speed": "34 pages in 8.9 s with pure Python (0.26 s per page)."
+ },
+ "reference_test_cases": {
+  "tracker_answer_key_divergences": {
+   "note": "Tracker values known to disagree with the PDF. The parser must NOT be changed to match these. A future parser output that equals a tracker value here is a regression.",
+   "evidence_levels": "text-layer+image for all 9 rows (each PDF value checked against the rendered page image)",
+   "rows": [
+    {
+     "lab_id": "65040202",
+     "field": "Oil change date (Jalali)",
+     "pdf_value": "1405/07/13",
+     "tracker_value": "1405/17/13"
+    },
+    {
+     "lab_id": "64670056",
+     "field": "SMR at sample (h)",
+     "pdf_value": "1797",
+     "tracker_value": "54486"
+    },
+    {
+     "lab_id": "64670056",
+     "field": "Bottle ID",
+     "pdf_value": "54486",
+     "tracker_value": "64486"
+    },
+    {
+     "lab_id": "65040189",
+     "field": "SMR at sample (h)",
+     "pdf_value": "25455",
+     "tracker_value": "24455"
+    },
+    {
+     "lab_id": "65040198",
+     "field": "Al (ppm)",
+     "pdf_value": "9.46",
+     "tracker_value": "6.46"
+    },
+    {
+     "lab_id": "64530126",
+     "field": "Na (ppm)",
+     "pdf_value": "8.65",
+     "tracker_value": "8.95"
+    },
+    {
+     "lab_id": "64790232",
+     "field": "Analysis date (Jalali)",
+     "pdf_value": "1405/07/11",
+     "tracker_value": "1405/07/12"
+    },
+    {
+     "lab_id": "64820129",
+     "field": "Oil change date (Jalali)",
+     "pdf_value": "1405/06/24",
+     "tracker_value": "1405/06/19"
+    },
+    {
+     "lab_id": "64400160",
+     "field": "Sample date (Jalali)",
+     "pdf_value": "1405/05/10",
+     "tracker_value": "1405/05/09"
+    }
+   ]
+  }
+ }
+}

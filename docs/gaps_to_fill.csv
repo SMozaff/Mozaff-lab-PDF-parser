@@ -1,0 +1,94 @@
+Lab ID,Field,PDF value,Column,Reason for gap
+64500284,Viscosity 100 C (cSt),15,3,earlier import missed
+64400154,Viscosity 100 C (cSt),15.3,4,earlier import missed
+64400154,Soot (source unit),1.4,4,earlier import missed
+64890136,Fe (ppm),13.42,2,earlier import missed
+64890136,Water test,Negative,2,earlier import missed
+64680111,Viscosity 100 C (cSt),14.2,4,earlier import missed
+64530126,Viscosity 100 C (cSt),14.8,2,earlier import missed
+63790156,Viscosity 100 C (cSt),13.7,3,earlier import missed
+65040200,Fe (ppm),7.17,1,earlier import missed
+65040200,Water test,Negative,1,earlier import missed
+64900067,Fe (ppm),12.32,2,earlier import missed
+64900067,Viscosity 100 C (cSt),13.68,2,earlier import missed
+64900067,Water test,Negative,2,earlier import missed
+64760194,Fe (ppm),9.93,3,earlier import missed
+64760194,Water test,Negative,3,earlier import missed
+65040201,Fe (ppm),4.89,1,earlier import missed
+65040201,Water test,Negative,1,earlier import missed
+64400160,Viscosity 100 C (cSt),14.4,3,earlier import missed
+63630127,Viscosity 100 C (cSt),13.5,4,earlier import missed
+65040202,Fe (ppm),22.81,1,earlier import missed
+65040202,Water test,Negative,1,earlier import missed
+64830113,Fe (ppm),25.4,2,earlier import missed
+64830113,Water test,Negative,2,earlier import missed
+64670056,Viscosity 100 C (cSt),13.65,3,earlier import missed
+64360122,Viscosity 100 C (cSt),13.6,4,earlier import missed
+65040203,Water test,Negative,1,earlier import missed
+63740047,Viscosity 100 C (cSt),14.4,3,earlier import missed
+65040204,Fe (ppm),11.02,1,earlier import missed
+65040204,Water test,Negative,1,earlier import missed
+64810073,Fe (ppm),11.93,2,earlier import missed
+64810073,Water test,Negative,2,earlier import missed
+64590157,Viscosity 100 C (cSt),15.48,3,earlier import missed
+64280074,Viscosity 100 C (cSt),14.03,4,earlier import missed
+65040205,Fe (ppm),6.69,1,earlier import missed
+65040205,Water test,Negative,1,earlier import missed
+64900065,Fe (ppm),3.99,2,earlier import missed
+64900065,Viscosity 100 C (cSt),14.09,2,earlier import missed
+64900065,Water test,Negative,2,earlier import missed
+64620114,Viscosity 100 C (cSt),13.94,3,earlier import missed
+64370220,Viscosity 100 C (cSt),13.9,4,earlier import missed
+65210226,Bottle ID,69862,1,earlier import missed
+65210226,Analysis date (Jalali),1405/09/09,1,earlier import missed
+65210226,Fe (ppm),2.71,1,earlier import missed
+65210226,Viscosity (source temperature unspecified),13.9,1,earlier import missed
+65210226,Water test,Negative,1,earlier import missed
+65110101,Bottle ID,69801,2,earlier import missed
+65110101,Analysis date (Jalali),1405/08/25,2,earlier import missed
+65110101,Fe (ppm),2.96,2,earlier import missed
+65110101,Viscosity (source temperature unspecified),13.8,2,earlier import missed
+65110101,Water test,Negative,2,earlier import missed
+65020032,Bottle ID,69895,3,earlier import missed
+65020032,Analysis date (Jalali),1405/08/12,3,earlier import missed
+65020032,Fe (ppm),3.78,3,earlier import missed
+65020032,Viscosity (source temperature unspecified),13.9,3,earlier import missed
+65020032,Water test,Negative,3,earlier import missed
+64910115,Bottle ID,69855,4,earlier import missed
+64910115,Analysis date (Jalali),1405/07/27,4,earlier import missed
+64910115,Fe (ppm),8.97,4,earlier import missed
+64910115,Viscosity 100 C (cSt),13.85,4,earlier import missed
+64910115,Viscosity (source temperature unspecified),13.85,4,earlier import missed
+64910115,Water test,Negative,4,earlier import missed
+65040189,Bottle ID,52357,1,earlier import missed
+65040189,Fe (ppm),19.52,1,earlier import missed
+65040189,Water test,Negative,1,earlier import missed
+65040190,Bottle ID,69292,1,earlier import missed
+65040190,Fe (ppm),10.11,1,earlier import missed
+65040190,Water test,Negative,1,earlier import missed
+65040191,Bottle ID,69290,1,earlier import missed
+65040191,Fe (ppm),9.36,1,earlier import missed
+65040191,Water test,Negative,1,earlier import missed
+64840232,Bottle ID,69296,2,earlier import missed
+64840232,Fe (ppm),9.58,2,earlier import missed
+64840232,Water test,Negative,2,earlier import missed
+65040192,Bottle ID,69280,1,earlier import missed
+65040192,Fe (ppm),10.85,1,earlier import missed
+65040192,Water test,Negative,1,earlier import missed
+64890158,Bottle ID,69298,2,earlier import missed
+64890158,Fe (ppm),7.91,2,earlier import missed
+64890158,Water test,Negative,2,earlier import missed
+65040193,Bottle ID,69279,1,earlier import missed
+65040193,Fe (ppm),13.31,1,earlier import missed
+65040193,Water test,Negative,1,earlier import missed
+65040194,Bottle ID,69295,1,earlier import missed
+65040194,Fe (ppm),8.75,1,earlier import missed
+65040194,Water test,Negative,1,earlier import missed
+65040195,Bottle ID,69294,1,earlier import missed
+65040195,Fe (ppm),11.4,1,earlier import missed
+65040195,Water test,Negative,1,earlier import missed
+65040196,Bottle ID,52143,1,earlier import missed
+65040196,Analysis date (Jalali),1405/08/16,1,earlier import missed
+65040196,Fe (ppm),12.09,1,earlier import missed
+65040196,Viscosity (source temperature unspecified),15.6,1,earlier import missed
+65040196,Water test,Negative,1,earlier import missed
