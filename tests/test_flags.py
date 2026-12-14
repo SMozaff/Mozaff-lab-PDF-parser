@@ -1,0 +1,69 @@
+from oilapp.asset import resolve_asset
+from oilapp import flags as F
+
+
+def test_hours_monotonic_reference_case_flags():
+    # 65040200: 21350, 21128, 1499, 20880 -> violation
+    assert F.check_hours_monotonic(["21350", "21128", "1499", "20880"]) == ["HOURS_NOT_MONOTONIC"]
+
+
+def test_hours_monotonic_clean_sequence_passes():
+    assert F.check_hours_monotonic(["25455", "24965", "24470", "24030"]) == []
+
+
+def test_date_order_reference_case_65040201():
+    # column 2: sampled 1405/08/29 is after received 1405/06/31. Day 31 is valid in months 1-6
+    # per the manifest, so the printed pair must raise DATE_ORDER.
+    assert F.check_date_order("1405/08/29", "1405/06/31", None) == ["DATE_ORDER"]
+    assert F.check_date_order("1405/06/31", "1405/08/29", None) == []
+
+
+def test_date_invalid_month_17():
+    # 65040202 tracker value 1405/17/13 must parse as invalid
+    assert F.check_date_invalid("1405/17/13") == ["DATE_INVALID"]
+    assert F.check_date_invalid("1405/07/13") == []
+    assert F.check_date_invalid("/ /") == []
+
+
+def test_top_block_vs_table():
+    assert F.check_top_block_vs_table("25455", "25455", None, None) == []
+    assert F.check_top_block_vs_table("25455", "24455", None, None) == ["TOP_BLOCK_VS_TABLE_MISMATCH"]
+
+
+def test_status_letters_current_sample_65040193():
+    # letters N C N, Device Status Normal -> worst letter C disagrees (informational)
+    assert F.check_status_letters("Normal", ["N", "C", "N"]) == ["STATUS_LETTER_DISAGREES"]
+    assert F.check_status_letters("Normal", ["N", "N", "N"]) == []
+
+
+def test_required_rows_missing():
+    assert F.check_required_rows(["Iron"], ["Iron", "Zinc"]) == ["MISSING_REQUIRED_ROW"]
+    assert F.check_required_rows(["Iron", "Zinc"], ["Iron", "Zinc"]) == []
+
+
+def test_site_unknown_and_value_flags():
+    assert F.check_site(None) == ["SITE_UNKNOWN"]
+    assert F.check_value("12.5", True) == []
+    assert F.check_value("abc", True) == ["NON_NUMERIC_VALUE"]
+    assert F.check_value("%0.1<<", False) == ["TEXT_RESULT"]
+
+
+# Asset unit tests locked by the agreed reading (see manifest derived_fields.asset_resolution)
+
+def test_asset_two_candidates_neither_model_matches_is_ambiguous():
+    # Unit 2, site has '850-2' and '2-850'; PDF model 999 and Code model 777 match neither.
+    code, flag = resolve_asset("2", ["999", "777"], ["850-2", "2-850"])
+    assert code is None and flag == "ASSET_AMBIGUOUS"
+
+
+def test_asset_unit_filter_empty_is_unmatched():
+    code, flag = resolve_asset("3", ["850"], ["850-2", "2-850"])
+    assert code is None and flag == "ASSET_UNMATCHED"
+
+
+def test_asset_model_resolves_unique_candidate():
+    code, flag = resolve_asset("2", ["850"], ["850-2", "2-850"])
+    # both candidates contain 850 as the non-unit token -> still two; no unique match
+    assert flag == "ASSET_AMBIGUOUS"
+    code, flag = resolve_asset("2", ["1250"], ["1250-2", "850-2"])
+    assert code == "1250-2" and flag is None
