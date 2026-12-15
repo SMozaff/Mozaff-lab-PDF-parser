@@ -11,22 +11,12 @@ from .layout import run as _run, page_kinds
 
 from .config import load_manifest
 from . import flags as F
+from .asset import resolve_site as _site
 
 MAN = load_manifest()
 _WATER_NEGATIVE = "منفی"
 _CAT = {r["label"]: r for r in MAN["measurement_catalog"]["rows"]}
 _REQUIRED = MAN["validation"]["required_rows"]
-_SITES = MAN["config_seeds"]["site_lookup"]["rows"]
-
-
-def _site(job_project):
-    if not job_project:
-        return None
-    toks = set(job_project.split())
-    for row in _SITES:
-        if set(row["tokens"]) <= toks:
-            return row["site"]
-    return None
 
 
 def _norm_value(v):
