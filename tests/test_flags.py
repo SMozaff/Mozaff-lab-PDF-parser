@@ -77,3 +77,31 @@ def test_limit_text_and_negative_are_not_text_results():
     assert F.check_value("Negative", numeric=False) == []
     assert F.check_value("%0.1<<", numeric=False) == []
     assert F.check_value("some words", numeric=False) == ["TEXT_RESULT"]
+
+
+def test_duplicate_lab_id_in_batch_fires_when_already_seen():
+    assert F.check_duplicate_lab_id_in_batch("65040189", {"65040189", "65040190"}) == ["DUPLICATE_LAB_ID_IN_BATCH"]
+
+
+def test_duplicate_lab_id_in_batch_silent_when_new():
+    assert F.check_duplicate_lab_id_in_batch("65040189", {"65040190"}) == []
+
+
+def test_measurement_contradiction_fires_on_differing_nonblank_values():
+    assert F.check_measurement_contradiction("250", "300") == ["MEASUREMENT_CONTRADICTION"]
+
+
+def test_measurement_contradiction_silent_on_matching_values_numeric_tolerant():
+    assert F.check_measurement_contradiction(250, "250") == []
+    assert F.check_measurement_contradiction("250.0", "250") == []
+
+
+def test_measurement_contradiction_silent_when_existing_cell_blank():
+    # Blank existing cell is a fill, never a contradiction (tracker.py's job).
+    assert F.check_measurement_contradiction("", "300") == []
+    assert F.check_measurement_contradiction(None, "300") == []
+
+
+def test_measurement_contradiction_string_fallback():
+    assert F.check_measurement_contradiction("Negative", "Negative") == []
+    assert F.check_measurement_contradiction("Negative", "Positive") == ["MEASUREMENT_CONTRADICTION"]

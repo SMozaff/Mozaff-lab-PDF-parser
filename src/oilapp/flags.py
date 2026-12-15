@@ -127,3 +127,56 @@ def check_required_rows(present_labels, required_labels):
 
 def check_site(site):
     return [] if site else ["SITE_UNKNOWN"]
+
+
+def check_duplicate_lab_id_in_batch(lab_id, seen_before):
+    """DUPLICATE_LAB_ID_IN_BATCH (manifest validation.flag_case; blueprint Sec.
+    5.8 "A new file ... containing Lab IDs already in the index is imported
+    normally. Those duplicate cases are flagged DUPLICATE_LAB_ID_IN_BATCH on
+    their Index rows").
+
+    Literal reading used here, documented because the blueprint's wording
+    covers the cross-file case (a Lab ID from an earlier, already-indexed
+    file reappearing in a new file) but does not explicitly say whether a
+    Lab ID repeating within the SAME file/case-list should also trigger this
+    flag, as opposed to DUPLICATE_LAB_ID_IN_FILE (already implemented
+    elsewhere, for exact duplicates inside one PDF file's page set). This
+    function is file-agnostic by design: it only flags "this Lab ID was
+    already seen earlier in the batch", so the caller decides what "batch"
+    means (e.g. one call per file with `seen_before` = all Lab IDs already in
+    the tracker before this run started, or the whole multi-file run's
+    running set). It is intentionally NOT the within-one-file check -- that
+    stays DUPLICATE_LAB_ID_IN_FILE's job. If this interpretation needs
+    narrowing (e.g. to only the cross-file case), that is a decision for the
+    user to confirm; this is the most literal reading of "Lab IDs already in
+    the index" that could be made pure and composable.
+
+    lab_id: the Lab ID being processed.
+    seen_before: set of Lab IDs already known in this batch (e.g. already in
+        the tracker, or already processed earlier in the same run) *before*
+        this lab_id is considered. Caller adds lab_id to this set afterwards;
+        this function never mutates it.
+    """
+    return ["DUPLICATE_LAB_ID_IN_BATCH"] if lab_id in seen_before else []
+
+
+def check_measurement_contradiction(existing_value, parsed_value):
+    """MEASUREMENT_CONTRADICTION (manifest validation.flag_case; blueprint Sec.
+    6 "Merge": "Already in tracker: fill empty cells in the same row only. If
+    a filled cell differs from the PDF, flag it and leave it unchanged.").
+
+    Fires only when the tracker cell is already non-empty AND differs from
+    the parsed PDF value. An empty existing cell is never a contradiction (it
+    gets filled, per tracker.py's merge rule, not flagged). Comparison is
+    float-tolerant with a stripped-string fallback, the same pattern already
+    used by tests/test_parser_against_tracker.py's `_same` helper, so that
+    "250" vs 250.0 (openpyxl may hand back either depending on cell type)
+    is correctly treated as agreement, not a contradiction.
+    """
+    if existing_value in (None, "") or parsed_value in (None, ""):
+        return []
+    try:
+        same = abs(float(existing_value) - float(parsed_value)) < 1e-9
+    except (TypeError, ValueError):
+        same = str(existing_value).strip() == str(parsed_value).strip()
+    return [] if same else ["MEASUREMENT_CONTRADICTION"]
