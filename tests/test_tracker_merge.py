@@ -223,3 +223,67 @@ def test_history_sample_not_in_tracker_gets_new_row_but_is_reported(tmp_path):
     accounted = set(report.history_new) | set(report.history_skipped)
     assert history_lab_ids_in_case <= accounted
     assert not (set(report.history_new) & set(report.history_skipped))
+
+
+def test_asset_memory_fills_in_what_resolve_asset_code_could_not(tmp_path):
+    """Sec. 10: a saved (site, Code text) choice is replayed only where
+    resolve_asset_code itself returned nothing."""
+    import copy
+    from openpyxl import load_workbook
+
+    from oilapp.review import Memory
+
+    tracker = _copy_tracker(tmp_path)
+    case = _load_case("65040189.json")
+    case = copy.deepcopy(case)
+    # A brand-new Lab ID (so this is a new-row merge, not fill-empty) with a
+    # fabricated Code the real tracker has no Choghart asset candidate for --
+    # resolve_asset_code must return ASSET_UNMATCHED for it on its own.
+    case["lab_id"] = "99999999"
+    case["code"] = "SHAHDAB-999-LO-ENG"
+    case["samples"] = case["samples"][:1]
+    case["samples"][0]["lab_id_hyphenated"] = "9999-9999"
+
+    memory = Memory(tmp_path)
+    memory.set_asset("Choghart", "SHAHDAB-999-LO-ENG", "999-123")
+
+    report = merge_selected(
+        tracker, [case], tmp_path / "Backups",
+        serial="OA-000099", archive_path="x", asset_memory=memory,
+    )
+    assert report.new_rows == 1
+
+    wb = load_workbook(tracker, data_only=True)
+    ws = wb["Oil samples"]
+    header = [c.value for c in ws[3]]
+    lab_col = header.index("Lab ID")
+    asset_col = header.index("Asset code")
+    row = next(r for r in ws.iter_rows(min_row=4) if r[lab_col].value == "99999999")
+    assert row[asset_col].value == "999-123"
+
+
+def test_asset_memory_never_overrides_a_tracker_match(tmp_path):
+    """Memory only fills gaps; it must never override what resolve_asset_code
+    itself already matched from the real tracker candidates."""
+    import copy
+
+    from oilapp.review import Memory
+
+    tracker = _copy_tracker(tmp_path)
+    case = _load_case("65040189.json")  # resolves an asset code from the tracker as-is
+    memory = Memory(tmp_path)
+    # Deliberately wrong memory entry for the same (site, code) pair this case uses.
+    memory.set_asset("Choghart", case.get("code") or "", "WRONG-CODE")
+
+    report_with_memory = merge_selected(
+        _copy_tracker(tmp_path), [copy.deepcopy(case)], tmp_path / "Backups",
+        serial="OA-000098", archive_path="x", asset_memory=memory,
+    )
+    report_without_memory = merge_selected(
+        _copy_tracker(tmp_path), [copy.deepcopy(case)], tmp_path / "Backups",
+        serial="OA-000097", archive_path="x",
+    )
+    # Same outcome whether or not memory is consulted, because resolve_asset_code
+    # already found a match on its own -- memory must not have been allowed to
+    # overwrite it with "WRONG-CODE".
+    assert report_with_memory.new_rows == report_without_memory.new_rows

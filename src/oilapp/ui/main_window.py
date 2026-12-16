@@ -19,7 +19,17 @@ from PySide6.QtWidgets import (
 from oilapp.organizer import organize
 from oilapp.review import Memory, build_items, extract, merge_items, render_page
 
-COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Asset suggestion"]
+COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Asset suggestion", "Overrides"]
+
+# manifest top_block.fields -- the only case keys apply_overrides (and so
+# "Edit field...") is allowed to touch; matches resolve_asset_code's own
+# reading of these same keys (code, device_model) and blueprint Sec. 8's
+# top-block column mapping.
+EDITABLE_FIELDS = [
+    "code", "customer_name", "device_name", "device_producer", "device_model",
+    "device_hours", "sample_port", "job_project", "oil_name", "oil_producer",
+    "oil_type", "oil_hours", "oil_capacity", "oil_add",
+]
 
 
 def _app_root() -> Path:
@@ -78,11 +88,15 @@ class ReviewTab(QWidget):
         select_none.clicked.connect(lambda: self.set_all_shown(False))
         asset_btn = QPushButton("Save asset choice...")
         asset_btn.clicked.connect(self.save_asset_choice)
+        edit_btn = QPushButton("Edit field...")
+        edit_btn.clicked.connect(self.edit_field)
+        text_btn = QPushButton("Resolve text...")
+        text_btn.clicked.connect(self.resolve_text)
         merge_btn = QPushButton("Merge selected")
         merge_btn.clicked.connect(self.merge)
 
         top = QHBoxLayout()
-        for w in (build, self.filter, select_all, select_none, asset_btn):
+        for w in (build, self.filter, select_all, select_none, asset_btn, edit_btn, text_btn):
             top.addWidget(w)
         bottom = QHBoxLayout()
         for w in (self.tracker_edit, browse_t, merge_btn):
@@ -154,8 +168,9 @@ class ReviewTab(QWidget):
             use.setCheckState(Qt.Checked if it.selected else Qt.Unchecked)
             self.table.setItem(r, 0, use)
             kind = "history" if it.is_history else "current"
+            overrides_text = ", ".join(f"{k}={v}" for k, v in it.overrides.items())
             cells = [it.lab_id, kind, "yes" if it.already_in_tracker else "no",
-                     ", ".join(it.flags), it.asset_suggestion]
+                     ", ".join(it.flags), it.asset_suggestion, overrides_text]
             for c, text in enumerate(cells, start=1):
                 self.table.setItem(r, c, QTableWidgetItem(str(text)))
         self.table.resizeColumnsToContents()
@@ -198,6 +213,60 @@ class ReviewTab(QWidget):
             self.result.append(f"Saved asset memory: {it.site} / {it.code} -> {asset.strip()}")
             self.refresh_table()
 
+    def edit_field(self):
+        """Reviewer correction to one top-block field of the selected row's
+        case (blueprint Sec. 6/11: a reviewer edit, applied only to this case
+        via apply_overrides -- never written anywhere until Merge runs)."""
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            self.result.append("Select a row first.")
+            return
+        it = self._row_items[rows[0].row()]
+        case = self.cases[it.case_index]
+        field, ok = QInputDialog.getItem(
+            self, "Edit field", "Field to correct:", EDITABLE_FIELDS, 0, False)
+        if not ok:
+            return
+        current = str(it.overrides.get(field, case.get(field) or ""))
+        value, ok = QInputDialog.getText(self, "Edit field", f"{field}:", text=current)
+        if ok:
+            it.overrides[field] = value
+            self.result.append(f"{it.lab_id}: override {field} = {value!r} (applies on Merge)")
+            self.refresh_table()
+
+    def resolve_text(self):
+        """A reviewer correction for a row flagged UNMAPPED_GLYPH (Sec. 9).
+
+        This types the corrected value into this case's override for a
+        chosen field (same mechanism as Edit field), so it IS applied to
+        this merge. It deliberately does NOT write to text memory: the raw
+        glyph-sequence key Sec. 9 asks memory to be keyed on is not
+        available from the parsed case (see review.Memory's module
+        docstring) -- saving under any other key could wrongly merge
+        distinct unknown glyphs, so future occurrences are not auto-
+        resolved by this action."""
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            self.result.append("Select a row first.")
+            return
+        it = self._row_items[rows[0].row()]
+        if not it.needs_text:
+            self.result.append(f"{it.lab_id} has no UNMAPPED_GLYPH flag.")
+            return
+        case = self.cases[it.case_index]
+        field, ok = QInputDialog.getItem(
+            self, "Resolve text", "Field the unmapped text is in:", EDITABLE_FIELDS, 0, False)
+        if not ok:
+            return
+        current = str(it.overrides.get(field, case.get(field) or ""))
+        value, ok = QInputDialog.getText(self, "Resolve text", f"Correct text for {field}:", text=current)
+        if ok:
+            it.overrides[field] = value
+            self.result.append(
+                f"{it.lab_id}: typed correction for {field} (this case only -- "
+                "not saved to memory; see Resolve text's tooltip)")
+            self.refresh_table()
+
     def merge(self):
         self._sync_checks()
         tracker = Path(self.tracker_edit.text()) if self.tracker_edit.text() else None
@@ -205,7 +274,7 @@ class ReviewTab(QWidget):
             self.result.append("Choose a tracker copy first.")
             return
         try:
-            reports = merge_items(self.items, self.cases, tracker, self.root() / "Backups")
+            reports = merge_items(self.items, self.cases, tracker, self.root() / "Backups", memory=self.memory)
         except Exception as exc:  # noqa: BLE001
             self.result.append(f"MERGE STOPPED: {exc}")
             return

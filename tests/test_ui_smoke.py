@@ -43,3 +43,48 @@ def test_review_tab_fills_from_archived_pdfs(tmp_path):
     assert tab.table.rowCount() == len(tab.items) > 0
     assert tab.table.rowCount() == len(tab._row_items)
     assert app is not None
+
+
+def test_review_item_override_is_actually_applied_on_merge(tmp_path):
+    """Confirms the real gap this fixes: an override set on a ReviewItem (the
+    same thing Edit field/Resolve text write to -- see main_window.py) is
+    not just recorded, it changes what gets written to the tracker."""
+    import shutil
+
+    from oilapp.review import Memory, build_items, extract, merge_items
+
+    REPO = Path(__file__).resolve().parent.parent
+    TRACKER = REPO / "Oil_Analysis_Five_Projects_1405_PDF_Import.xlsx"
+    if not TRACKER.exists():
+        pytest.skip("real tracker not available")
+
+    root = _organized_root(tmp_path)
+    cases = extract(root, tracker_path=TRACKER)
+    items = build_items(cases, tracker_path=TRACKER, memory=Memory(root))
+    # A current (non-history) sample already in the tracker: history records
+    # have device_name blanked by mapping.py regardless of any override
+    # (blueprint Sec. 8 -- current-sample-only metadata), so only a current
+    # record can show an override actually landing in a written cell. The
+    # real tracker's "Equipment description" is empty for this Lab ID, so
+    # this also exercises the ordinary fill-empty path, not a new row.
+    current_in_tracker = next(
+        it for it in items if not it.is_history and it.already_in_tracker
+    )
+
+    overridden_name = "UI override smoke test value"
+    current_in_tracker.selected = True
+    current_in_tracker.overrides["device_name"] = overridden_name
+
+    tracker_copy = tmp_path / "tracker_copy.xlsx"
+    shutil.copy(TRACKER, tracker_copy)
+    merge_items(items, cases, tracker_copy, tmp_path / "Backups")
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(tracker_copy, data_only=True)
+    ws = wb["Oil samples"]
+    header = [c.value for c in ws[3]]
+    lab_col = header.index("Lab ID")
+    device_col = header.index("Equipment description")
+    row = next(r for r in ws.iter_rows(min_row=4) if r[lab_col].value == current_in_tracker.lab_id)
+    assert overridden_name in str(row[device_col].value)

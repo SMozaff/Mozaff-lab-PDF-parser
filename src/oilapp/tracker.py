@@ -39,6 +39,7 @@ from pathlib import Path
 from openpyxl.utils import get_column_letter
 
 from .flags import check_measurement_contradiction
+from .asset import resolve_site
 from .mapping import OIL_SAMPLES_HEADERS, NEVER_FILLED, sample_records, resolve_asset_code
 
 NS = "x"  # namespace prefix used throughout these worksheet parts
@@ -226,7 +227,7 @@ def _verify_untouched(original_path, new_path, touched_names):
 
 
 def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, archive_path=None,
-                    skip_history_in_tracker=True) -> MergeReport:
+                    skip_history_in_tracker=True, asset_memory=None) -> MergeReport:
     """Merge selected cases' current+history sample records into the real
     tracker. Blueprint Sec. 6 "Merge":
       - Lab ID not in Oil samples: new row appended at the end.
@@ -250,6 +251,16 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
     Always creates a timestamped backup first and refuses if the tracker
     appears open in Excel. Writes to a temp file, verifies it independently,
     then atomically replaces the original via os.replace.
+
+    asset_memory (blueprint Sec. 10): optional review.Memory instance. When
+    given, a case's (site, Code text) pair is looked up in it BEFORE falling
+    back to resolve_asset_code's tracker-candidate matching. This is the
+    reviewer's own earlier explicit choice being replayed, never a guess --
+    if memory has no entry for the pair, resolution proceeds exactly as
+    before. Memory never overrides resolve_asset_code when memory disagrees
+    with what the tracker candidates already matched; it only fills in where
+    resolve_asset_code would otherwise have returned None/ASSET_UNMATCHED or
+    ASSET_AMBIGUOUS.
 
     Older samples / history rows (blueprint Sec. 6 "Older samples", a
     DIFFERENT rule set layered on top of the above, applying only to a
@@ -328,6 +339,13 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
                 row["Asset code"] for row in existing_rows if row["Asset code"] and row["Site"] == records[0]["_site"]
             ] if records else []
             asset_code, asset_flag = resolve_asset_code(case, asset_candidates)
+            if asset_code is None and asset_memory is not None:
+                # Sec. 10: replay the reviewer's own earlier explicit choice
+                # for this exact (site, Code text) pair. Never a guess --
+                # only used where resolve_asset_code itself found nothing.
+                remembered = asset_memory.asset_for(resolve_site(case.get("job_project") or ""), case.get("code") or "")
+                if remembered:
+                    asset_code, asset_flag = remembered, None
 
             for rec in records:
                 lab_id = rec["_lab_id"]

@@ -10,12 +10,19 @@ Limits (decisions for the user):
 - Text memory is stored but NOT auto-resolved. Only U+FFFD text is available
   in the case dict; the raw CID sequence that Sec. 9 says to key on is lost in
   textdecode.to_unichr. Keying on U+FFFD text would merge different unknown
-  glyphs. Auto-resolution needs raw CID capture in textdecode (out of scope).
-- Asset memory is stored and suggested on the review item. merge_selected still
-  resolves assets from the tracker candidates only; wiring the saved choice
-  into mapping.resolve_asset_code is not done here.
+  glyphs. Auto-resolution needs raw CID capture in textdecode (out of scope
+  of the merge stage -- it is parser-layer work; see the project handoff's
+  deferred-flags item for CHART_TITLES_NOT_FOUND/RATING_SHAPE_MISMATCH, which
+  is the same kind of change).
+- Asset memory IS now auto-resolved: merge_items/merge_selected take the
+  reviewer's Memory and replay a saved (site, Code text) -> asset code choice,
+  but only where resolve_asset_code itself returned nothing (None or
+  ASSET_UNMATCHED/ASSET_AMBIGUOUS) -- memory never overrides a match the
+  tracker candidates already produced.
 - Reviewer overrides apply only to top-level keys already present in the case
-  dict. Other edits are recorded but not written; the window reports them.
+  dict (apply_overrides). The review window's table has no per-field edit
+  control yet, so nothing currently populates ReviewItem.overrides from user
+  input -- the backend plumbing is ready but there is no UI path into it.
 """
 import json
 import os
@@ -198,11 +205,17 @@ def apply_overrides(case: dict, overrides: dict) -> tuple[dict, list]:
     return out, unapplied
 
 
-def merge_items(items, cases, tracker_copy: Path, backups_dir: Path):
+def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None):
     """Merge the selected, not-already-in-tracker items. One merge per archived file.
 
     Each merge_selected call makes its own backup (Sec. 11). Returns a list of
     (serial, archive_path, MergeReport) tuples.
+
+    memory, if given, is consulted for asset-memory auto-resolution (Sec. 10):
+    a (site, Code text) pair the reviewer has previously confirmed via "Save
+    asset choice..." is replayed automatically here, but only where
+    resolve_asset_code itself found nothing -- see tracker.merge_selected's
+    asset_memory parameter for the exact precedence.
     """
     groups = {}
     for it in items:
@@ -218,6 +231,6 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path):
     reports = []
     for (serial, archive_path), by_idx in groups.items():
         rep = merge_selected(tracker_copy, list(by_idx.values()), backups_dir,
-                             serial=serial, archive_path=archive_path)
+                             serial=serial, archive_path=archive_path, asset_memory=memory)
         reports.append((serial, archive_path, rep))
     return reports
