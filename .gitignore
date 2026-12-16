@@ -4,7 +4,9 @@ __pycache__/
 dist/
 build/
 *.spec
+!OilApp.spec
 Backups/
 Logs/
 Inbox/
 Archive/
+*.egg-info/
