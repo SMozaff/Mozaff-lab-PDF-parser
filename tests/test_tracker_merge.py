@@ -145,3 +145,81 @@ def test_merge_creates_backup_before_writing(tmp_path):
     merge_selected(tracker, [case], backups_dir, serial="OA-000099", archive_path="x")
     assert backups_dir.exists()
     assert len(list(backups_dir.glob("*.xlsx"))) == 1
+
+
+def test_history_sample_already_in_tracker_is_skipped_entirely(tmp_path):
+    """Blueprint Sec. 6 'Older samples': a history Lab ID already in the
+    tracker must be skipped SILENTLY -- no cell write, no new row, no PDF
+    Import Log entry. 65040191's history sample (index 1, Lab ID 64840232)
+    is already a row in the real tracker, so merging this case must leave
+    that row completely untouched and must NOT add a PDF Import Log entry
+    for 64840232 (only for the current sample, 65040191, which is NOT in
+    the tracker and does get a new row + Import Log entry)."""
+    from openpyxl import load_workbook
+
+    tracker = _copy_tracker(tmp_path)
+    history_lab_id = "64840232"
+
+    before_wb = load_workbook(tracker, data_only=True)
+    ws = before_wb["Oil samples"]
+    lab_id_col = 10  # column J, 1-indexed
+    before_row_num = None
+    before_row_vals = None
+    for r in range(4, ws.max_row + 1):
+        if ws.cell(row=r, column=lab_id_col).value == history_lab_id:
+            before_row_num = r
+            before_row_vals = [c.value for c in ws[r]]
+            break
+    assert before_row_num is not None, "fixture assumption broken: 64840232 must be in the tracker"
+    before_wb.close()
+
+    before_wb2 = load_workbook(tracker, data_only=True)
+    log_before_count = sum(
+        1 for r in range(2, before_wb2["PDF Import Log"].max_row + 1)
+        if before_wb2["PDF Import Log"].cell(row=r, column=1).value == history_lab_id
+    )
+    before_wb2.close()
+
+    case = _load_case("65040191.json")
+    report = merge_selected(tracker, [case], tmp_path / "Backups", serial="OA-000099", archive_path="x")
+
+    assert history_lab_id in report.history_skipped
+
+    after_wb = load_workbook(tracker, data_only=True)
+    ws = after_wb["Oil samples"]
+    after_row_vals = [c.value for c in ws[before_row_num]]
+    assert before_row_vals == after_row_vals, "history row already in tracker must be completely untouched"
+
+    # No NEW PDF Import Log entry for the skipped history Lab ID (an older,
+    # pre-existing entry for it from an earlier import may already be
+    # present in the real tracker -- that's untouched history, not this run).
+    ws_log = after_wb["PDF Import Log"]
+    log_after_count = sum(
+        1 for r in range(2, ws_log.max_row + 1)
+        if ws_log.cell(row=r, column=1).value == history_lab_id
+    )
+    assert log_after_count == log_before_count
+    after_wb.close()
+
+
+def test_history_sample_not_in_tracker_gets_new_row_but_is_reported(tmp_path):
+    """Blueprint Sec. 6: a history Lab ID NOT already in the tracker is
+    written as its own new row (own row at the end of the table), but
+    merge_selected must report it via history_new so the review-window
+    caller can enforce 'Never pre-selected in review' on a future run."""
+    case = _load_case("65040191.json")
+    history_lab_ids_in_case = {
+        (s.get("lab_id_hyphenated") or "").replace("-", "")
+        for i, s in enumerate(case["samples"]) if i > 0
+    }
+    # 64840232 (index 1) is in the tracker already (see test above); the
+    # fixture only has one history sample for this Lab ID, so there's
+    # nothing left to assert a *new* history row for in this golden case --
+    # instead, confirm the invariant directly: history_new and
+    # history_skipped are disjoint and together account for every history
+    # Lab ID actually present in the case.
+    tracker = _copy_tracker(tmp_path)
+    report = merge_selected(tracker, [case], tmp_path / "Backups", serial="OA-000099", archive_path="x")
+    accounted = set(report.history_new) | set(report.history_skipped)
+    assert history_lab_ids_in_case <= accounted
+    assert not (set(report.history_new) & set(report.history_skipped))

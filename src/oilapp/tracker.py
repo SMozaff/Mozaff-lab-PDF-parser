@@ -101,6 +101,11 @@ class MergeReport:
     import_log_rows: int = 0
     measurement_rows: int = 0
     flags: dict = field(default_factory=dict)  # lab_id -> [flag, ...]
+    history_skipped: list = field(default_factory=list)  # lab_ids: history + already in tracker, no write at all
+    history_new: list = field(default_factory=list)  # lab_ids: history + new row added, but caller/review must
+                                                        # NEVER pre-select these (blueprint Sec. 6 "Older samples":
+                                                        # "Not in tracker: imported as a History case (own row at
+                                                        # the end of the table). Never pre-selected in review.")
 
 
 def _read_table_xml(zf, part):
@@ -220,7 +225,8 @@ def _verify_untouched(original_path, new_path, touched_names):
     wb_n.close()
 
 
-def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, archive_path=None) -> MergeReport:
+def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, archive_path=None,
+                    skip_history_in_tracker=True) -> MergeReport:
     """Merge selected cases' current+history sample records into the real
     tracker. Blueprint Sec. 6 "Merge":
       - Lab ID not in Oil samples: new row appended at the end.
@@ -244,6 +250,31 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
     Always creates a timestamped backup first and refuses if the tracker
     appears open in Excel. Writes to a temp file, verifies it independently,
     then atomically replaces the original via os.replace.
+
+    Older samples / history rows (blueprint Sec. 6 "Older samples", a
+    DIFFERENT rule set layered on top of the above, applying only to a
+    record with rec["_is_history"] == True):
+      - History Lab ID already in Oil samples: skipped entirely here --
+        no cell fill, no new row, no PDF Import Log entry, no PDF
+        Measurements rows. ("skipped silently, no tracker change, no PDF
+        Import Log entry for that Lab ID.") Recorded in
+        report.history_skipped for visibility (this is reporting only,
+        never a flag -- the blueprint calls this the normal, silent path).
+      - History Lab ID not in Oil samples: written as an ordinary new row
+        (same code path as a current-sample new row -- nothing in the
+        blueprint's field-mapping or row-shape rules differs for a history
+        row once it's decided to write one), but its lab_id is also
+        recorded in report.history_new. This merge function has no concept
+        of "review" or "pre-selection" -- that is purely a caller/UI-layer
+        responsibility (blueprint: "Never pre-selected in review"). The
+        caller (the review window) MUST treat cases flagged as history by
+        rec["_is_history"] as unselected-by-default; merge_selected cannot
+        enforce that itself because it has no notion of what was already
+        selected before this call -- it only reports which of the Lab IDs
+        it just wrote were history rows, so the review UI can avoid
+        auto-checking them on the NEXT run. skip_history_in_tracker=True
+        (default) enables the skip-if-already-present behaviour; set False
+        only for tests that need to inspect what would happen without it.
     """
     tracker = Path(tracker)
     check_not_locked(tracker)
@@ -301,6 +332,15 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
             for rec in records:
                 lab_id = rec["_lab_id"]
                 if not lab_id:
+                    continue
+
+                # Older samples / history rows (blueprint Sec. 6 "Older samples") --
+                # a history record already present in the tracker is skipped
+                # SILENTLY here: no cell write, no new row, no Import Log entry,
+                # no Measurements rows. This must run before any of the write
+                # logic below, including the asset-flag report line.
+                if rec["_is_history"] and skip_history_in_tracker and lab_id in existing_by_lab_id:
+                    report.history_skipped.append(lab_id)
                     continue
 
                 # NOTE: DUPLICATE_LAB_ID_IN_BATCH (flags.check_duplicate_lab_id_in_batch)
@@ -361,6 +401,8 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
                     existing_by_lab_id[lab_id] = (next_oil_row, row_vals)  # so a dup within this same batch fills, not re-inserts
                     next_oil_row += 1
                     report.new_rows += 1
+                    if rec["_is_history"]:
+                        report.history_new.append(lab_id)
 
                 for h in OIL_SAMPLES_HEADERS:
                     if h in NEVER_FILLED:
