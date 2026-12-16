@@ -1,0 +1,214 @@
+"""Stage 1: Organize (blueprint Sec. 5).
+
+Layout under a root folder (blueprint Sec. 4):
+  Inbox/            raw PDFs dropped here
+  Inbox/Duplicates/ files whose SHA-256 is already in Index.xlsx
+  Archive/YYYY-MM/OA-NNNNNN.pdf
+  Index.xlsx        append-only, one row per case
+  config/serial_counter.json
+
+Deviation from Sec. 5.7 (decision for the user): Sec. 5.7 asks for Pending
+rows before the move and Moved rows after it. indexer.py intentionally has no
+update function (append-only), so this module appends each case's row ONCE,
+after the move succeeds, with status "Moved". A crash before the move leaves
+no index rows and the file stays in Inbox; the next run processes it again
+(the serial already consumed is a gap, never reused). No "Pending" rows exist.
+
+Serial counter: read and incremented BEFORE the move, persisted atomically,
+so a serial is never handed out twice even across runs or crashes.
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+from .indexer import append_index_rows
+from .parser import parse_file
+
+_JALALI_DATE = re.compile(r"^(\d{4})/(\d{2})/(\d{2})$")
+COUNTER_REL = Path("config") / "serial_counter.json"
+
+
+class OrganizeError(RuntimeError):
+    """Raised when the counter file is corrupt or an archive target exists."""
+
+
+@dataclass
+class FileResult:
+    name: str
+    action: str  # "moved", "duplicate", "held", "error"
+    detail: str = ""
+    serial: str = ""
+    archive_path: str = ""
+    flags: list = field(default_factory=list)
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _read_counter(root: Path) -> int:
+    p = root / COUNTER_REL
+    if not p.exists():
+        return 1
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        nxt = int(data["next"])
+    except (ValueError, KeyError, TypeError) as exc:
+        # Fail closed: never silently restart numbering.
+        raise OrganizeError(f"serial counter unreadable, not overwriting: {p}") from exc
+    if nxt < 1:
+        raise OrganizeError(f"serial counter invalid, not overwriting: {p}")
+    return nxt
+
+
+def _write_counter(root: Path, nxt: int) -> None:
+    p = root / COUNTER_REL
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"next": nxt}), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def next_serial(root: Path) -> str:
+    """Return the next OA-NNNNNN and persist the incremented counter."""
+    n = _read_counter(root)
+    _write_counter(root, n + 1)
+    return f"OA-{n:06d}"
+
+
+def _index_state(index_path: Path):
+    """Return (sha256 set, lab_id set) of existing Index.xlsx rows."""
+    shas, labs = set(), set()
+    if not index_path.exists():
+        return shas, labs
+    ws = load_workbook(index_path, read_only=True).active
+    headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+    lab_col = headers.index("Lab ID")
+    sha_col = headers.index("SHA-256")
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if row[sha_col]:
+            shas.add(str(row[sha_col]))
+        if row[lab_col]:
+            labs.add(str(row[lab_col]))
+    return shas, labs
+
+
+def _month_folder(jalali_date: str) -> str:
+    m = _JALALI_DATE.match(jalali_date or "")
+    if not m:
+        raise ValueError(f"report date not a Jalali date: {jalali_date!r}")
+    return f"{m.group(1)}-{m.group(2)}"
+
+
+def _unique_dest(folder: Path, name: str) -> Path:
+    dest = folder / name
+    stem, suffix = Path(name).stem, Path(name).suffix
+    i = 1
+    while dest.exists():
+        dest = folder / f"{stem} ({i}){suffix}"
+        i += 1
+    return dest
+
+
+def organize(root: Path, now=None) -> list:
+    """Process every PDF in root/Inbox. Returns one FileResult per file.
+
+    Never overwrites an archived file. Files that cannot be placed safely
+    (no cases, unreadable date, duplicate Lab ID inside the file) stay in Inbox
+    and are reported as "held" or "error".
+    """
+    root = Path(root)
+    inbox = root / "Inbox"
+    archive = root / "Archive"
+    index_path = root / "Index.xlsx"
+    now = now or datetime.datetime.now()
+    results = []
+
+    inbox.mkdir(parents=True, exist_ok=True)
+    existing_shas, existing_labs = _index_state(index_path)
+
+    for src in sorted(inbox.glob("*.pdf")):
+        try:
+            sha = _sha256(src)
+            size = src.stat().st_size
+
+            if sha in existing_shas:
+                dup_dir = inbox / "Duplicates"
+                dup_dir.mkdir(exist_ok=True)
+                shutil.move(str(src), str(_unique_dest(dup_dir, src.name)))
+                results.append(FileResult(src.name, "duplicate", "SHA-256 already in Index"))
+                continue
+
+            cases, _flags = parse_file(src)
+            if not cases:
+                results.append(FileResult(src.name, "held", "no cases found"))
+                continue
+
+            lab_counts = Counter(c["lab_id"] for c in cases)
+            dup_in_file = [k for k, v in lab_counts.items() if v > 1]
+            if dup_in_file:
+                results.append(FileResult(
+                    src.name, "held", "DUPLICATE_LAB_ID_IN_FILE: " + ", ".join(dup_in_file)))
+                continue
+
+            folders = set()
+            for c in cases:
+                folders.add(_month_folder(c.get("report_date")))
+            first_folder = _month_folder(cases[0].get("report_date"))
+            file_flags = []
+            if len(folders) > 1:
+                file_flags.append("MULTI_DATE_FILE")
+
+            serial = next_serial(root)
+            folder_path = archive / first_folder
+            folder_path.mkdir(parents=True, exist_ok=True)
+            dest = folder_path / f"{serial}.pdf"
+            if dest.exists():
+                raise OrganizeError(f"archive target already exists, not overwriting: {dest}")
+            archive_rel = f"Archive/{first_folder}/{serial}.pdf"
+
+            shutil.move(str(src), str(dest))
+
+            rows = []
+            for c in cases:
+                row_flags = list(file_flags)
+                if c["lab_id"] in existing_labs:
+                    row_flags.append("DUPLICATE_LAB_ID_IN_BATCH")
+                status = "; ".join(["Moved"] + row_flags)
+                rows.append({
+                    "Lab ID": c["lab_id"],
+                    "Serial": serial,
+                    "Starting page": c.get("start", ""),
+                    "Page count": c.get("pages", ""),
+                    "Archive path": archive_rel,
+                    "Report date (Jalali)": c.get("report_date", ""),
+                    "Original file name": src.name,
+                    "File size": size,
+                    "SHA-256": sha,
+                    "Time": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    "Status": status,
+                })
+            append_index_rows(index_path, rows)
+
+            existing_shas.add(sha)
+            existing_labs.update(c["lab_id"] for c in cases)
+            results.append(FileResult(
+                src.name, "moved", f"{len(cases)} case(s)", serial, archive_rel, file_flags))
+        except OrganizeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - report per file, keep going
+            results.append(FileResult(src.name, "error", f"{type(exc).__name__}: {exc}"))
+
+    return results
