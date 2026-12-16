@@ -495,11 +495,18 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
                     f"expected ({expected_new_count}: {len(existing_rows)} pre-existing + {len(new_oil_rows_xml)} new)"
                 )
             wbv.close()
-
-            os.replace(tmp_path, tracker)
         except Exception:
             if tmp_path.exists():
                 tmp_path.unlink()
             raise
+
+    # Replace only after the source zip has been closed. Windows refuses to
+    # replace a file that is still open, which caused WinError 5 in CI.
+    try:
+        os.replace(tmp_path, tracker)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
 
     return report
