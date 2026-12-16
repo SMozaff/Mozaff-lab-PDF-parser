@@ -126,7 +126,12 @@ def write_rawdata(path, cases, *, serial=None, archive_path=None, source_file=No
 
     for case in cases:
         lab_id_case = case.get("lab_id") or ""
-        records = sample_records(case, serial=serial, archive_path=archive_path)
+        # Per-case Stage-1 values (set by review.extract) override the shared ones,
+        # so one RawData.xlsx can cover several archived PDFs.
+        serial_ = case.get("_serial", serial)
+        archive_ = case.get("_archive_path", archive_path)
+        source_ = case.get("_source_file", source_file)
+        records = sample_records(case, serial=serial_, archive_path=archive_)
         rating_order = ["oil", "wear", "contamination"]
 
         for rec in records:
@@ -140,8 +145,8 @@ def write_rawdata(path, cases, *, serial=None, archive_path=None, source_file=No
                 lab_id,
                 is_history,
                 already,
-                source_file or "",
-                serial or "",
+                source_ or "",
+                serial_ or "",
                 rec.get("_start_page") or "",
                 rec.get("_page_count") or "",
                 rec.get("_report_date") or "",
@@ -183,7 +188,7 @@ def write_rawdata(path, cases, *, serial=None, archive_path=None, source_file=No
                     continue
                 method, unit = _method_unit(m["label"])
                 ws_meas.append([
-                    lab_id, serial or "", rec.get("_start_page") or "",
+                    lab_id, serial_ or "", rec.get("_start_page") or "",
                     m["label"], method, unit, v, m.get("title") or "", "",  # Highlight blank
                 ])
 
