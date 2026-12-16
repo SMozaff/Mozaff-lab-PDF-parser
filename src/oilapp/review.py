@@ -137,6 +137,8 @@ class ReviewItem:
     code: str = ""
     asset_suggestion: str = ""
     needs_text: bool = False
+    page: int = 1  # starting page of the case inside its archived PDF (1-based)
+    archive_path: str = ""
     overrides: dict = field(default_factory=dict)
 
 
@@ -169,8 +171,19 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
                 asset_suggestion=(memory.asset_for(site, code) or "") if memory else "",
                 # No reliable key exists yet, so text memory never auto-resolves.
                 needs_text="UNMAPPED_GLYPH" in flags,
+                page=int(c.get("start") or 1),
+                archive_path=c.get("_archive_path") or "",
             ))
     return items
+
+
+def render_page(root: Path, archive_rel: str, page: int, dpi: int = 110) -> bytes:
+    """PNG bytes of one page of an archived PDF (PyMuPDF). page is 1-based."""
+    import fitz  # imported here so the rest of the module works without PyMuPDF
+
+    with fitz.open(Path(root) / archive_rel) as doc:
+        pix = doc[page - 1].get_pixmap(dpi=dpi)
+        return pix.tobytes("png")
 
 
 def apply_overrides(case: dict, overrides: dict) -> tuple[dict, list]:
