@@ -9,6 +9,7 @@ jobs:
   build:
     strategy:
       fail-fast: false
+      matrix:
         # ubuntu-22.04 (not ubuntu-latest) is deliberate: PyInstaller links the
         # Linux build against the runner's own glibc, and a binary built on a
         # newer glibc refuses to run on an older one (ubuntu-latest's glibc
