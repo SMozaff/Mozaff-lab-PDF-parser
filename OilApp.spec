@@ -1,13 +1,18 @@
-# PyInstaller spec for OilApp (blueprint section 13: one-folder build,
-# "Windows build on Windows, Linux build on Linux", no installer, config
-# folder beside the app, not bundled inside it).
+# PyInstaller spec for OilApp: single-file build ("Windows build on Windows,
+# Linux build on Linux", no installer, per blueprint section 13's "build
+# natively per OS" rule; one-file instead of §13's literal one-folder wording,
+# per explicit user request).
 #
 # Build with:  pyinstaller OilApp.spec
-# Output:      dist/OilApp/  (Linux: dist/OilApp/OilApp, Windows: dist/OilApp/OilApp.exe)
+# Output:      dist/OilApp      (Linux)
+#              dist/OilApp.exe  (Windows)
 #
 # Inbox/, Archive/, Index.xlsx, Backups/, Logs/, config/ are created and read
-# beside the executable at runtime (see _app_root() in src/oilapp/ui/main_window.py),
-# not inside this bundle, so none of them are listed as datas here.
+# beside the executable at runtime (see _app_root() in src/oilapp/ui/main_window.py).
+# sys.executable still points at the real launched binary in a one-file build
+# (not the temp extraction dir PyInstaller unpacks into), so _app_root() needs
+# no change: Inbox/Archive/config/etc. stay beside the .exe/binary, not in a
+# vanishing temp folder.
 
 import sys
 from pathlib import Path
@@ -46,22 +51,14 @@ pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 exe = EXE(
     pyz,
     a.scripts,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
     [],
-    exclude_binaries=True,
     name="OilApp",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
     console=False,
-)
-
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
-    strip=False,
-    upx=False,
-    name="OilApp",
 )

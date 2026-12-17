@@ -22,10 +22,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e .
           python -m pip install pyinstaller
-      - name: Build one-folder app (not cross-built, per blueprint section 13)
+      - name: Build single-file app (not cross-built, per blueprint section 13)
         run: pyinstaller --noconfirm --clean OilApp.spec
-      - name: Upload build
+      - name: Upload build (Linux)
+        if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: OilApp-${{ runner.os }}
-          path: dist/OilApp/
+          path: dist/OilApp
+      - name: Upload build (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OilApp-${{ runner.os }}
+          path: dist/OilApp.exe
