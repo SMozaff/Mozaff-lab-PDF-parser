@@ -9,8 +9,13 @@ jobs:
   build:
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+        # ubuntu-22.04 (not ubuntu-latest) is deliberate: PyInstaller links the
+        # Linux build against the runner's own glibc, and a binary built on a
+        # newer glibc refuses to run on an older one (ubuntu-latest's glibc
+        # 2.43 build failed with "GLIBC_2.43 not found" on Debian 13's glibc
+        # 2.41). Building on an older base glibc runs fine on newer systems,
+        # since glibc compatibility only goes one way (forward).
+        os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
