@@ -14,6 +14,11 @@ from oilapp.review import render_page
 PDF_A = Path(__file__).resolve().parent.parent / "examples" / "d19-6504_261107_202710.pdf"
 
 
+def _real_tracker():
+    path = Path(__file__).resolve().parent.parent / "Oil_Analysis_Five_Projects_1405_PDF_Import.xlsx"
+    return path if path.exists() else None
+
+
 def _organized_root(tmp_path):
     root = tmp_path / "OilApp"
     (root / "Inbox").mkdir(parents=True)
@@ -28,6 +33,30 @@ def test_render_page_returns_png(tmp_path):
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
 
 
+def test_review_tab_loads_remembered_tracker_path(tmp_path):
+    """The new guided-pipeline behavior: once a tracker file is set via
+    pick_tracker (or Memory directly), a freshly-opened ReviewTab fills it in
+    on its own -- the user is not asked to browse for it again."""
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    from oilapp.review import Memory
+    from oilapp.ui.main_window import ReviewTab
+
+    QApplication.instance() or QApplication([])
+    root = _organized_root(tmp_path)
+    tracker = _real_tracker()
+    if tracker is None:
+        pytest.skip("real tracker not available")
+
+    Memory(root).set_tracker_path(tracker)
+
+    root_edit = QLineEdit(str(root))
+    tab = ReviewTab(root_edit)
+    assert tab.tracker_edit.text() == str(tracker)
+
+
 def test_review_tab_fills_from_archived_pdfs(tmp_path):
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -39,6 +68,16 @@ def test_review_tab_fills_from_archived_pdfs(tmp_path):
     root = _organized_root(tmp_path)
     root_edit = QLineEdit(str(root))
     tab = ReviewTab(root_edit)
+
+    # Build without a tracker set yet: refuses with a message, builds nothing.
+    tab.build()
+    assert tab.items == []
+    assert "tracker" in tab.result.toPlainText().lower()
+
+    tracker = _real_tracker()
+    if tracker is None:
+        pytest.skip("real tracker not available")
+    tab.tracker_edit.setText(str(tracker))
     tab.build()
     assert tab.table.rowCount() == len(tab.items) > 0
     assert tab.table.rowCount() == len(tab._row_items)

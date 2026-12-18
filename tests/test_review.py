@@ -28,6 +28,14 @@ def test_asset_memory_persists_and_resolves(tmp_path):
     assert again.asset_for("Sechaun", "SHAHDAB-249-ENG") is None  # keyed by site too
 
 
+def test_tracker_path_persists_across_memory_instances(tmp_path):
+    m = Memory(tmp_path)
+    assert m.tracker_path() is None
+    m.set_tracker_path(TRACKER)
+    again = Memory(tmp_path)  # new instance reads the saved file
+    assert again.tracker_path() == TRACKER
+
+
 def test_text_memory_stores_but_never_resolves_without_a_key(tmp_path):
     m = Memory(tmp_path)
     m.set_text("glyph-seq-1", "نمونه")

@@ -4,7 +4,15 @@ Everything the review window needs lives here so it can be tested without Qt.
 
 Config: <root>/config/memory.json, written atomically:
   {"text": {"<glyph key>": "<typed text>"},
-   "asset": {"<site>\\x1f<Code text>": "<asset code>"}}
+   "asset": {"<site>\\x1f<Code text>": "<asset code>"},
+   "tracker_path": "<absolute path to the one tracker .xlsx, or absent>"}
+
+tracker_path: there is exactly one tracker file per installation (decision
+for the user, 2026-12-18). It is picked once via "Change tracker..." and
+remembered here; normal use never asks for it again. This is a remembered
+FILE PATH only -- it never changes what is written or how (schema, sheet
+names, column layout all stay hardcoded in mapping.py/tracker.py, by
+design, so the user cannot alter the output structure).
 
 Limits (decisions for the user):
 - Text memory is stored but NOT auto-resolved. Only U+FFFD text is available
@@ -43,11 +51,12 @@ MEMORY_REL = Path("config") / "memory.json"
 class Memory:
     def __init__(self, root: Path):
         self.path = Path(root) / MEMORY_REL
-        self.data = {"text": {}, "asset": {}}
+        self.data = {"text": {}, "asset": {}, "tracker_path": None}
         if self.path.exists():
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
             self.data["text"] = dict(loaded.get("text", {}))
             self.data["asset"] = dict(loaded.get("asset", {}))
+            self.data["tracker_path"] = loaded.get("tracker_path")
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +90,15 @@ class Memory:
         if not site or not code or not asset_code:
             raise ValueError("asset memory needs site, Code text and asset code")
         self.data["asset"][self._asset_key(site, code)] = asset_code
+        self._save()
+
+    # Tracker path: one per installation, remembered after the first pick.
+    def tracker_path(self):
+        p = self.data.get("tracker_path")
+        return Path(p) if p else None
+
+    def set_tracker_path(self, path):
+        self.data["tracker_path"] = str(path) if path else None
         self._save()
 
 

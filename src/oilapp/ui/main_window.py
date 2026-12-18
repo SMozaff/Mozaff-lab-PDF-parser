@@ -3,6 +3,17 @@
 All logic is in oilapp.organizer and oilapp.review; this file only wires widgets
 to them. Root folder = the OilApp folder (Inbox/, Archive/, Index.xlsx, config/,
 Backups/, Logs/ beside the executable, blueprint Sec. 4).
+
+UX decision (2026-12-18, user-requested): the tabs are a guided, numbered
+pipeline -- each step says in plain words what it does and what to do next,
+so a first-time user does not need the blueprint doc open beside the app.
+This is UI-only. It does not change what gets produced: the tracker's sheet
+names, table names, and the 44-column "Oil samples" layout stay exactly as
+hardcoded in mapping.py/tracker.py; nothing here lets the user adjust that
+structure. The tracker FILE PATH is the one thing users complained about
+re-picking every run -- it is now remembered via Memory.tracker_path after
+the first "Change tracker..." pick (one tracker per installation), not
+re-asked on every Build.
 """
 import sys
 import traceback
@@ -39,15 +50,35 @@ def _app_root() -> Path:
     return Path.cwd()
 
 
+def _step_label(number: str, title: str, body: str) -> QLabel:
+    """A numbered step header + one-paragraph explanation, used at the top of
+    every tab so the pipeline reads as a guided walkthrough rather than a
+    bare row of buttons."""
+    lbl = QLabel(f"<b>Step {number}: {title}</b><br>{body}")
+    lbl.setWordWrap(True)
+    lbl.setTextFormat(Qt.RichText)
+    return lbl
+
+
 class OrganizeTab(QWidget):
     def __init__(self, root_edit: QLineEdit):
         super().__init__()
         self.root_edit = root_edit
         self.log = QTextEdit(readOnly=True)
-        run = QPushButton("Organize Inbox")
+        run = QPushButton("1. Organize Inbox")
         run.clicked.connect(self.run_organize)
         lay = QVBoxLayout(self)
+        lay.addWidget(_step_label(
+            "1", "Organize",
+            "Put the PDF files (single files or a whole batch) into the "
+            "<b>Inbox</b> folder beside this app, then click the button "
+            "below. Each file is checked, given a serial number, and moved "
+            "into <b>Archive</b>. A file already seen before (same content) "
+            "is skipped as a duplicate. Nothing in the tracker is touched "
+            "yet \u2014 this step only sorts files. When this is done, open "
+            "the <b>Review</b> tab."))
         lay.addWidget(run)
+        lay.addWidget(QLabel("What happened:"))
         lay.addWidget(self.log)
 
     def run_organize(self):
@@ -58,7 +89,7 @@ class OrganizeTab(QWidget):
             self.log.append(f"STOPPED: {exc}")
             return
         if not results:
-            self.log.append("Inbox is empty.")
+            self.log.append("Inbox is empty. Put PDF files in the Inbox folder, then click Organize Inbox again.")
         for r in results:
             extra = f" {r.serial} -> {r.archive_path}" if r.serial else ""
             flags = f" flags: {', '.join(r.flags)}" if r.flags else ""
@@ -73,10 +104,16 @@ class ReviewTab(QWidget):
         self.cases = []
         self.memory = None
 
+        # Tracker path: one per installation (user decision, 2026-12-18).
+        # Remembered in Memory after the first pick; never re-asked on a
+        # normal Build. "Change tracker..." exists only to fix a wrong path.
         self.tracker_edit = QLineEdit()
-        browse_t = QPushButton("Tracker copy...")
-        browse_t.clicked.connect(self.pick_tracker)
-        build = QPushButton("Build review")
+        self.tracker_edit.setReadOnly(True)
+        self.tracker_edit.setPlaceholderText("No tracker file set yet \u2014 click \u201cSet tracker file...\u201d")
+        self.tracker_btn = QPushButton("Set tracker file...")
+        self.tracker_btn.clicked.connect(self.pick_tracker)
+
+        build = QPushButton("2. Build review")
         build.clicked.connect(self.build)
 
         self.filter = QComboBox()
@@ -92,15 +129,17 @@ class ReviewTab(QWidget):
         edit_btn.clicked.connect(self.edit_field)
         text_btn = QPushButton("Resolve text...")
         text_btn.clicked.connect(self.resolve_text)
-        merge_btn = QPushButton("Merge selected")
+        merge_btn = QPushButton("4. Merge selected into tracker")
         merge_btn.clicked.connect(self.merge)
+
+        tracker_row = QHBoxLayout()
+        tracker_row.addWidget(QLabel("Tracker file:"))
+        tracker_row.addWidget(self.tracker_edit)
+        tracker_row.addWidget(self.tracker_btn)
 
         top = QHBoxLayout()
         for w in (build, self.filter, select_all, select_none, asset_btn, edit_btn, text_btn):
             top.addWidget(w)
-        bottom = QHBoxLayout()
-        for w in (self.tracker_edit, browse_t, merge_btn):
-            bottom.addWidget(w)
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
@@ -121,22 +160,56 @@ class ReviewTab(QWidget):
         self.result.setMaximumHeight(140)
 
         lay = QVBoxLayout(self)
+        lay.addWidget(_step_label(
+            "2-4", "Review and merge",
+            "This reads every organized PDF, compares it against the "
+            "tracker, and lists one row per sample. Nothing is written to "
+            "the tracker until you click Merge in step 4.<br>"
+            "<b>Step 2 \u2014 Build review:</b> make sure a tracker file is "
+            "set (see below), then click \u201cBuild review\u201d to load the rows.<br>"
+            "<b>Step 3 \u2014 Check the rows:</b> use the filter and checkboxes "
+            "to pick which rows to keep. A row with a flag (e.g. an asset "
+            "that couldn't be matched, or text the parser couldn't read) "
+            "needs a look \u2014 select it, check its PDF preview on the "
+            "right, and use \u201cSave asset choice...\u201d / \u201cEdit field...\u201d / "
+            "\u201cResolve text...\u201d to fix it.<br>"
+            "<b>Step 4 \u2014 Merge:</b> once the checked rows look right, click "
+            "\u201cMerge selected into tracker\u201d. This only fills blank cells "
+            "or adds new rows \u2014 it never overwrites a cell that already "
+            "has a different value; those are reported instead, never "
+            "silently changed."))
+        lay.addLayout(tracker_row)
         lay.addLayout(top)
         lay.addWidget(split)
-        lay.addLayout(bottom)
+        lay.addWidget(merge_btn)
         lay.addWidget(self.result)
+
+        self._load_remembered_tracker()
 
     def root(self) -> Path:
         return Path(self.root_edit.text())
 
+    def _load_remembered_tracker(self):
+        """Fills the tracker path from Memory on startup, if one was set
+        before, so the user is not asked to browse for it every session."""
+        mem = Memory(self.root())
+        path = mem.tracker_path()
+        if path:
+            self.tracker_edit.setText(str(path))
+
     def pick_tracker(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Tracker copy", "", "Excel (*.xlsx)")
+        path, _ = QFileDialog.getOpenFileName(self, "Tracker file (.xlsx)", "", "Excel (*.xlsx)")
         if path:
             self.tracker_edit.setText(path)
+            Memory(self.root()).set_tracker_path(path)
+            self.result.append(f"Tracker file set and remembered: {path}")
 
     def build(self):
         root = self.root()
-        tracker = Path(self.tracker_edit.text()) if self.tracker_edit.text() else None
+        if not self.tracker_edit.text():
+            self.result.append("Set the tracker file first (\u201cSet tracker file...\u201d above).")
+            return
+        tracker = Path(self.tracker_edit.text())
         try:
             self.cases = extract(root, tracker_path=tracker)
             self.memory = Memory(root)
@@ -292,22 +365,31 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Oil Analysis Importer")
         self.root_edit = QLineEdit(str(_app_root()))
-        pick = QPushButton("Folder...")
+        self.root_edit.setReadOnly(True)
+        pick = QPushButton("Change folder...")
         pick.clicked.connect(self.pick_root)
         head = QHBoxLayout()
-        head.addWidget(QLabel("OilApp folder:"))
+        head.addWidget(QLabel("Working folder:"))
         head.addWidget(self.root_edit)
         head.addWidget(pick)
+        intro = QLabel(
+            "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
+            "Archive, then <b>2-4. Review</b> checks and merges them into "
+            "the tracker. The working folder is where Inbox/Archive/config "
+            "live \u2014 it defaults to the folder this app is in."
+        )
+        intro.setWordWrap(True)
         tabs = QTabWidget()
         self.review = ReviewTab(self.root_edit)
-        tabs.addTab(OrganizeTab(self.root_edit), "Organize")
-        tabs.addTab(self.review, "Review")
+        tabs.addTab(OrganizeTab(self.root_edit), "1. Organize")
+        tabs.addTab(self.review, "2-4. Review && Merge")
         central = QWidget()
         lay = QVBoxLayout(central)
+        lay.addWidget(intro)
         lay.addLayout(head)
         lay.addWidget(tabs)
         self.setCentralWidget(central)
-        self.resize(1100, 700)
+        self.resize(1200, 750)
 
     def pick_root(self):
         path = QFileDialog.getExistingDirectory(self, "OilApp folder", self.root_edit.text())
