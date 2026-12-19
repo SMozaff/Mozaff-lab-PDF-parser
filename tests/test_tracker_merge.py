@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from oilapp.tracker import merge_selected, check_not_locked, TrackerLockedError, backup
+from oilapp.tracker import merge_selected, check_not_locked, TrackerLockedError, backup, derive_blank_template
 
 TRACKER = pathlib.Path(__file__).parent.parent / "Oil_Analysis_Five_Projects_1405_PDF_Import.xlsx"
 GOLDEN_DIR = pathlib.Path(__file__).parent / "golden"
@@ -22,6 +22,62 @@ def _copy_tracker(tmp_path):
 
 def _load_case(name):
     return json.loads((GOLDEN_DIR / name).read_text(encoding="utf-8"))["case"]
+
+
+def test_derive_blank_template_strips_data_keeps_schema(tmp_path):
+    dest = tmp_path / "blank.xlsx"
+    derive_blank_template(TRACKER, dest)
+    assert dest.exists()
+
+    from openpyxl import load_workbook
+
+    wb_src = load_workbook(TRACKER, read_only=True, data_only=True)
+    wb_new = load_workbook(dest, read_only=True, data_only=True)
+
+    assert wb_new.sheetnames == wb_src.sheetnames
+
+    for name, header_row in (("Oil samples", 3), ("PDF Import Log", 1), ("PDF Measurements", 1)):
+        ws_src, ws_new = wb_src[name], wb_new[name]
+        header_src = [c.value for c in next(ws_src.iter_rows(min_row=header_row, max_row=header_row))]
+        header_new = [c.value for c in next(ws_new.iter_rows(min_row=header_row, max_row=header_row))]
+        assert header_new == header_src, f"{name} header changed"
+
+        data_rows = [
+            row for row in ws_new.iter_rows(min_row=header_row + 1, values_only=True)
+            if any(v not in (None, "") for v in row)
+        ]
+        assert data_rows == [], f"{name} still has data rows: {data_rows[:3]}"
+
+    # Untouched sheets are identical, not just same-named.
+    for name in wb_src.sheetnames:
+        if name in ("Oil samples", "PDF Import Log", "PDF Measurements"):
+            continue
+        rows_src = list(wb_src[name].iter_rows(values_only=True))
+        rows_new = list(wb_new[name].iter_rows(values_only=True))
+        assert rows_src == rows_new, f"untouched sheet {name!r} changed"
+
+
+def test_derive_blank_template_refuses_to_overwrite_existing_dest(tmp_path):
+    dest = tmp_path / "blank.xlsx"
+    derive_blank_template(TRACKER, dest)
+    with pytest.raises(FileExistsError):
+        derive_blank_template(TRACKER, dest)
+
+
+def test_merge_into_a_derived_blank_template_writes_new_rows(tmp_path):
+    blank = derive_blank_template(TRACKER, tmp_path / "new_output.xlsx")
+    case = _load_case("65040189.json")
+    rep = merge_selected(blank, [case], tmp_path / "Backups", serial="OA-000001", archive_path="Archive/x.pdf")
+    assert rep.new_rows > 0
+
+    from openpyxl import load_workbook
+    wb = load_workbook(blank, read_only=True, data_only=True)
+    ws = wb["Oil samples"]
+    data_rows = [
+        row for row in ws.iter_rows(min_row=4, values_only=True)
+        if any(v not in (None, "") for v in row)
+    ]
+    assert len(data_rows) == rep.new_rows
 
 
 def _sha256(path):

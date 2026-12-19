@@ -23,7 +23,14 @@ a = Analysis(
     ["src/oilapp/ui/main_window.py"],
     pathex=["src"],
     binaries=[],
-    datas=[("config/Oil_Analysis_PDF_Scanning_Manifest.json", "config")],
+    datas=[
+        ("config/Oil_Analysis_PDF_Scanning_Manifest.json", "config"),
+        # Bundled read-only as the DEFAULT schema source for "New file"
+        # (oilapp.config.DEFAULT_SCHEMA_SOURCE / derive_blank_template):
+        # never written to, never the user's own data -- only its sheet/
+        # table structure is ever copied from it (2026-12-19 decision).
+        ("Oil_Analysis_Five_Projects_1405_PDF_Import.xlsx", "."),
+    ],
     hiddenimports=[
         "PySide6.QtCore",
         "PySide6.QtGui",

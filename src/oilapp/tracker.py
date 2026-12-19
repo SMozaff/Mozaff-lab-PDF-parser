@@ -50,6 +50,15 @@ _SHEET_PARTS = {
     "PDF Measurements": ("xl/worksheets/sheet10.xml", "xl/tables/table7.xml", "PDFMeasurements"),
 }
 
+# Last header row for each of the 3 target sheets (data starts the row after).
+# Oil samples: header row 3, table ref A3:AR807 (data rows 4-807).
+# PDF Import Log / PDF Measurements: header row 1 (data rows start at 2).
+_HEADER_LAST_ROW = {
+    "Oil samples": 3,
+    "PDF Import Log": 1,
+    "PDF Measurements": 1,
+}
+
 IMPORT_LOG_HEADERS = [
     "Lab ID", "Import result", "Record ID", "PDF Serial Number", "PDF Starting Page",
     "PDF Archive Path", "Report Date (Jalali)", "Updated column numbers", "Fields to review",
@@ -224,6 +233,97 @@ def _verify_untouched(original_path, new_path, touched_names):
                 raise RuntimeError(f"untouched sheet {name!r} value mismatch")
     wb_o.close()
     wb_n.close()
+
+
+def _strip_rows_after(sheet_xml: str, last_row_to_keep: int) -> str:
+    """Remove every <x:row> element whose row number is greater than
+    last_row_to_keep. Rows at or below that number (the header) are left
+    untouched. Pure string surgery, same style as the rest of this module --
+    no XML library round-trip, so nothing else in the sheet can shift."""
+    def _row_num(m):
+        return int(m.group(1))
+
+    out = []
+    pos = 0
+    pattern = re.compile(rf'<{NS}:row r="(\d+)"[^>]*>.*?</{NS}:row>')
+    for m in pattern.finditer(sheet_xml):
+        out.append(sheet_xml[pos:m.start()])
+        if _row_num(m) <= last_row_to_keep:
+            out.append(m.group(0))
+        pos = m.end()
+    out.append(sheet_xml[pos:])
+    return "".join(out)
+
+
+def derive_blank_template(source_tracker: Path, dest: Path) -> Path:
+    """Write a blank copy of source_tracker to dest: same sheets, same 7
+    tables, same formatting/charts/metadata -- but with every data row
+    removed from the 3 target sheets (Oil samples, PDF Import Log,
+    PDF Measurements), leaving only their header rows. Every other sheet and
+    every other zip part is copied byte for byte, exactly like merge_selected
+    never touches anything outside its 3 target parts.
+
+    Never reads from or writes to source_tracker in place -- it is opened
+    read-only and dest is a brand-new file. Used to create a fresh output
+    file with the real schema when the user picks "New file" instead of
+    merging into an existing tracker (user decision, 2026-12-18/19: exact
+    same hardcoded schema, derived from the real tracker, never a
+    separately-maintained blank template file).
+    """
+    source_tracker = Path(source_tracker)
+    dest = Path(dest)
+    if dest.exists():
+        raise FileExistsError(f"refusing to overwrite an existing file: {dest}")
+
+    with zipfile.ZipFile(source_tracker) as zf:
+        replacements = {}
+        touched_names = set()
+        for name, (sheet_part, table_part, _) in _SHEET_PARTS.items():
+            last_row = _HEADER_LAST_ROW[name]
+            sheet_xml = _read_table_xml(zf, sheet_part)
+            table_xml = _read_table_xml(zf, table_part)
+            replacements[sheet_part] = _strip_rows_after(sheet_xml, last_row)
+            replacements[table_part] = _bump_table_ref(table_xml, last_row)
+            touched_names.add(name)
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(suffix=".xlsx", dir=str(dest.parent))
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            with zipfile.ZipFile(tmp_path, "w") as zout:
+                for item in zf.infolist():
+                    data = zf.read(item.filename)
+                    if item.filename in replacements:
+                        data = replacements[item.filename].encode("utf-8")
+                    zout.writestr(item, data, compress_type=item.compress_type)
+
+            # Verify every OTHER sheet/part is untouched, same check merge_selected
+            # uses. The 3 target sheets are expected to differ (data stripped), so
+            # the value-level "wb_o vs wb_n" comparison that _verify_untouched does
+            # for non-touched sheets does not apply to them -- verify their row
+            # counts separately, right here.
+            _verify_untouched(source_tracker, tmp_path, touched_names)
+
+            from openpyxl import load_workbook
+            wbv = load_workbook(tmp_path, data_only=True, read_only=True)
+            for name in touched_names:
+                ws = wbv[name]
+                last_row = _HEADER_LAST_ROW[name]
+                data_rows = [
+                    row for row in ws.iter_rows(min_row=last_row + 1, values_only=True)
+                    if any(v not in (None, "") for v in row)
+                ]
+                if data_rows:
+                    raise RuntimeError(f"blank template still has data rows in {name!r}: {len(data_rows)}")
+            wbv.close()
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            raise
+
+    os.replace(tmp_path, dest)
+    return dest
 
 
 def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, archive_path=None,

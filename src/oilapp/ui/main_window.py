@@ -10,10 +10,24 @@ so a first-time user does not need the blueprint doc open beside the app.
 This is UI-only. It does not change what gets produced: the tracker's sheet
 names, table names, and the 44-column "Oil samples" layout stay exactly as
 hardcoded in mapping.py/tracker.py; nothing here lets the user adjust that
-structure. The tracker FILE PATH is the one thing users complained about
-re-picking every run -- it is now remembered via Memory.tracker_path after
-the first "Change tracker..." pick (one tracker per installation), not
-re-asked on every Build.
+structure.
+
+Workflow decision (2026-12-19, superseding the 2026-12-18 note above):
+  1. Pick source: individual PDF files, a zip of PDFs, or a folder of PDFs
+     (oilapp.intake). These are copied/extracted into Inbox, then the
+     existing organize() (serials, Archive, Index.xlsx, SHA-256 dedupe)
+     runs completely unchanged -- intake only changes how files GET INTO
+     Inbox, never what happens to them after.
+  2-3. Review, same as before: build the row list, check/fix flagged rows.
+  4. Pick OUTPUT: "New file" derives a blank copy of the real tracker's
+     exact schema (oilapp.tracker.derive_blank_template) at a path the user
+     chooses, then merges into it. "Existing file" merges into any already-
+     existing output -- a prior run's file, or the real hand-maintained
+     tracker -- with the same fill-empty-only/never-overwrite rule either
+     way. The output path is REMEMBERED AS A DEFAULT (Memory.last_output_path)
+     and offered next time, but never forced -- the user is asked New vs.
+     Existing (vs. a different path) on every run, unlike the 2026-12-18
+     "one tracker forever" design this replaces.
 """
 import sys
 import traceback
@@ -27,8 +41,11 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from oilapp.config import DEFAULT_SCHEMA_SOURCE
+from oilapp.intake import intake_sources
 from oilapp.organizer import organize
 from oilapp.review import Memory, build_items, extract, merge_items, render_page
+from oilapp.tracker import derive_blank_template
 
 COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Asset suggestion", "Overrides"]
 
@@ -65,31 +82,80 @@ class OrganizeTab(QWidget):
         super().__init__()
         self.root_edit = root_edit
         self.log = QTextEdit(readOnly=True)
+
+        pick_files = QPushButton("Add PDF files...")
+        pick_files.clicked.connect(self.pick_files)
+        pick_zip = QPushButton("Add a zip of PDFs...")
+        pick_zip.clicked.connect(self.pick_zip)
+        pick_folder = QPushButton("Add a folder of PDFs...")
+        pick_folder.clicked.connect(self.pick_folder)
+
         run = QPushButton("1. Organize Inbox")
         run.clicked.connect(self.run_organize)
+
+        pick_row = QHBoxLayout()
+        for w in (pick_files, pick_zip, pick_folder):
+            pick_row.addWidget(w)
+
         lay = QVBoxLayout(self)
         lay.addWidget(_step_label(
-            "1", "Organize",
-            "Put the PDF files (single files or a whole batch) into the "
-            "<b>Inbox</b> folder beside this app, then click the button "
-            "below. Each file is checked, given a serial number, and moved "
-            "into <b>Archive</b>. A file already seen before (same content) "
-            "is skipped as a duplicate. Nothing in the tracker is touched "
-            "yet \u2014 this step only sorts files. When this is done, open "
-            "the <b>Review</b> tab."))
+            "1", "Pick your source PDFs, then Organize",
+            "Choose the PDF files you want to import: individual files, a "
+            "zip containing a batch of them, or a whole folder. They are "
+            "copied into this app's <b>Inbox</b> and, once you click "
+            "\u201cOrganize Inbox\u201d, each one is checked, given a serial "
+            "number, and moved into <b>Archive</b>. A file already seen "
+            "before (same content) is skipped as a duplicate. Nothing is "
+            "written to any Excel output yet \u2014 this step only sorts "
+            "files. When this is done, open the <b>Review</b> tab."))
+        lay.addLayout(pick_row)
         lay.addWidget(run)
         lay.addWidget(QLabel("What happened:"))
         lay.addWidget(self.log)
 
+    def root(self) -> Path:
+        return Path(self.root_edit.text())
+
+    def _report_intake(self, result):
+        for p in result.placed:
+            self.log.append(f"[added] {p.name}")
+        for name, reason in result.skipped:
+            self.log.append(f"[skipped] {name}: {reason}")
+
+    def pick_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Pick PDF files", "", "PDF files (*.pdf)")
+        if not paths:
+            return
+        result = intake_sources(self.root(), paths)
+        self._report_intake(result)
+
+    def pick_zip(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Pick a zip of PDFs", "", "Zip files (*.zip)")
+        if not path:
+            return
+        try:
+            result = intake_sources(self.root(), [path])
+        except Exception as exc:  # noqa: BLE001
+            self.log.append(f"STOPPED: {exc}")
+            return
+        self._report_intake(result)
+
+    def pick_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "Pick a folder of PDFs")
+        if not path:
+            return
+        result = intake_sources(self.root(), [path])
+        self._report_intake(result)
+
     def run_organize(self):
-        root = Path(self.root_edit.text())
+        root = self.root()
         try:
             results = organize(root)
         except Exception as exc:  # noqa: BLE001 - shown to user, never swallowed
             self.log.append(f"STOPPED: {exc}")
             return
         if not results:
-            self.log.append("Inbox is empty. Put PDF files in the Inbox folder, then click Organize Inbox again.")
+            self.log.append("Inbox is empty. Add some PDF files above, then click Organize Inbox again.")
         for r in results:
             extra = f" {r.serial} -> {r.archive_path}" if r.serial else ""
             flags = f" flags: {', '.join(r.flags)}" if r.flags else ""
@@ -104,14 +170,30 @@ class ReviewTab(QWidget):
         self.cases = []
         self.memory = None
 
-        # Tracker path: one per installation (user decision, 2026-12-18).
-        # Remembered in Memory after the first pick; never re-asked on a
-        # normal Build. "Change tracker..." exists only to fix a wrong path.
+        # Output file: New (derive_blank_template at a path the user picks)
+        # or Existing (any already-existing output, including the real
+        # hand-maintained tracker). Last-used path is offered as a DEFAULT,
+        # never forced (2026-12-19 decision, replacing the 2026-12-18
+        # "one tracker forever" design).
         self.tracker_edit = QLineEdit()
         self.tracker_edit.setReadOnly(True)
-        self.tracker_edit.setPlaceholderText("No tracker file set yet \u2014 click \u201cSet tracker file...\u201d")
-        self.tracker_btn = QPushButton("Set tracker file...")
-        self.tracker_btn.clicked.connect(self.pick_tracker)
+        self.tracker_edit.setPlaceholderText("No output file chosen yet \u2014 use the buttons on the right")
+        self.new_output_btn = QPushButton("New file...")
+        self.new_output_btn.clicked.connect(self.pick_new_output)
+        self.existing_output_btn = QPushButton("Existing file...")
+        self.existing_output_btn.clicked.connect(self.pick_existing_output)
+
+        # Settings-level, not part of the per-run flow: which file's
+        # structure "New file" copies from. Defaults to the bundled real
+        # tracker; override persists via Memory.schema_source until changed
+        # again (decision for the user, 2026-12-19).
+        self.schema_source_btn = QPushButton("Change schema source...")
+        self.schema_source_btn.setToolTip(
+            "Advanced: which file's sheet/table layout 'New file' copies "
+            "when creating a fresh output. Defaults to the built-in tracker "
+            "schema; only change this if you have a different, reshaped "
+            "template to use instead.")
+        self.schema_source_btn.clicked.connect(self.pick_schema_source)
 
         build = QPushButton("2. Build review")
         build.clicked.connect(self.build)
@@ -129,13 +211,15 @@ class ReviewTab(QWidget):
         edit_btn.clicked.connect(self.edit_field)
         text_btn = QPushButton("Resolve text...")
         text_btn.clicked.connect(self.resolve_text)
-        merge_btn = QPushButton("4. Merge selected into tracker")
+        merge_btn = QPushButton("4. Merge selected into output")
         merge_btn.clicked.connect(self.merge)
 
         tracker_row = QHBoxLayout()
-        tracker_row.addWidget(QLabel("Tracker file:"))
+        tracker_row.addWidget(QLabel("Output file:"))
         tracker_row.addWidget(self.tracker_edit)
-        tracker_row.addWidget(self.tracker_btn)
+        tracker_row.addWidget(self.new_output_btn)
+        tracker_row.addWidget(self.existing_output_btn)
+        tracker_row.addWidget(self.schema_source_btn)
 
         top = QHBoxLayout()
         for w in (build, self.filter, select_all, select_none, asset_btn, edit_btn, text_btn):
@@ -161,12 +245,16 @@ class ReviewTab(QWidget):
 
         lay = QVBoxLayout(self)
         lay.addWidget(_step_label(
-            "2-4", "Review and merge",
-            "This reads every organized PDF, compares it against the "
-            "tracker, and lists one row per sample. Nothing is written to "
-            "the tracker until you click Merge in step 4.<br>"
-            "<b>Step 2 \u2014 Build review:</b> make sure a tracker file is "
-            "set (see below), then click \u201cBuild review\u201d to load the rows.<br>"
+            "2-4", "Choose output, review, and merge",
+            "First choose where the results go: <b>New file</b> creates a "
+            "fresh Excel file with the exact same layout as the real "
+            "tracker, at a location you pick. <b>Existing file</b> lets you "
+            "point at any file already in that format \u2014 a file from an "
+            "earlier run, or the real hand-maintained tracker \u2014 and adds "
+            "to it instead. Your last choice is shown as a starting point, "
+            "but you choose again every time.<br>"
+            "<b>Step 2 \u2014 Build review:</b> once an output file is chosen, "
+            "click \u201cBuild review\u201d to load one row per sample.<br>"
             "<b>Step 3 \u2014 Check the rows:</b> use the filter and checkboxes "
             "to pick which rows to keep. A row with a flag (e.g. an asset "
             "that couldn't be matched, or text the parser couldn't read) "
@@ -174,7 +262,7 @@ class ReviewTab(QWidget):
             "right, and use \u201cSave asset choice...\u201d / \u201cEdit field...\u201d / "
             "\u201cResolve text...\u201d to fix it.<br>"
             "<b>Step 4 \u2014 Merge:</b> once the checked rows look right, click "
-            "\u201cMerge selected into tracker\u201d. This only fills blank cells "
+            "\u201cMerge selected into output\u201d. This only fills blank cells "
             "or adds new rows \u2014 it never overwrites a cell that already "
             "has a different value; those are reported instead, never "
             "silently changed."))
@@ -190,24 +278,57 @@ class ReviewTab(QWidget):
         return Path(self.root_edit.text())
 
     def _load_remembered_tracker(self):
-        """Fills the tracker path from Memory on startup, if one was set
-        before, so the user is not asked to browse for it every session."""
+        """Fills the output path from Memory on startup as a DEFAULT only
+        (last path used), never forced -- the user still chooses New or
+        Existing explicitly every time before Build."""
         mem = Memory(self.root())
         path = mem.tracker_path()
         if path:
             self.tracker_edit.setText(str(path))
 
-    def pick_tracker(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Tracker file (.xlsx)", "", "Excel (*.xlsx)")
+    def pick_new_output(self):
+        """Create a brand-new output file with the real schema (derived from
+        the bundled tracker, or the user's own schema-source override) at a
+        path the user picks, then use it as the output for this session."""
+        path, _ = QFileDialog.getSaveFileName(self, "Create new output file", "", "Excel (*.xlsx)")
+        if not path:
+            return
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+        mem = Memory(self.root())
+        source = mem.schema_source() or DEFAULT_SCHEMA_SOURCE
+        try:
+            derive_blank_template(source, Path(path))
+        except Exception as exc:  # noqa: BLE001
+            self.result.append(f"STOPPED (new file): {exc}")
+            return
+        self.tracker_edit.setText(path)
+        mem.set_tracker_path(path)
+        self.result.append(f"New output file created: {path}")
+
+    def pick_existing_output(self):
+        """Point at any already-existing output file -- a prior run's file,
+        or the real hand-maintained tracker -- to merge into."""
+        path, _ = QFileDialog.getOpenFileName(self, "Existing output file (.xlsx)", "", "Excel (*.xlsx)")
         if path:
             self.tracker_edit.setText(path)
             Memory(self.root()).set_tracker_path(path)
-            self.result.append(f"Tracker file set and remembered: {path}")
+            self.result.append(f"Output file set: {path}")
+
+    def pick_schema_source(self):
+        """Settings-level: change which file's structure 'New file' copies
+        from, persisted until changed again. Does not affect any output
+        file already created or chosen."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Schema source for new output files (.xlsx)", "", "Excel (*.xlsx)")
+        if path:
+            Memory(self.root()).set_schema_source(path)
+            self.result.append(f"Schema source for new files set to: {path}")
 
     def build(self):
         root = self.root()
         if not self.tracker_edit.text():
-            self.result.append("Set the tracker file first (\u201cSet tracker file...\u201d above).")
+            self.result.append("Choose an output file first (\u201cNew file...\u201d or \u201cExisting file...\u201d above).")
             return
         tracker = Path(self.tracker_edit.text())
         try:
@@ -344,7 +465,7 @@ class ReviewTab(QWidget):
         self._sync_checks()
         tracker = Path(self.tracker_edit.text()) if self.tracker_edit.text() else None
         if tracker is None or not tracker.exists():
-            self.result.append("Choose a tracker copy first.")
+            self.result.append("Choose an output file first.")
             return
         try:
             reports = merge_items(self.items, self.cases, tracker, self.root() / "Backups", memory=self.memory)

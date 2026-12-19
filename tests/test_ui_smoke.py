@@ -34,9 +34,10 @@ def test_render_page_returns_png(tmp_path):
 
 
 def test_review_tab_loads_remembered_tracker_path(tmp_path):
-    """The new guided-pipeline behavior: once a tracker file is set via
-    pick_tracker (or Memory directly), a freshly-opened ReviewTab fills it in
-    on its own -- the user is not asked to browse for it again."""
+    """Once an output path is set via Memory (as pick_new_output/
+    pick_existing_output do), a freshly-opened ReviewTab fills it in as a
+    DEFAULT on its own -- but this is only a convenience starting point, not
+    a forced choice; the user still picks New/Existing explicitly each run."""
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QLineEdit
@@ -57,6 +58,74 @@ def test_review_tab_loads_remembered_tracker_path(tmp_path):
     assert tab.tracker_edit.text() == str(tracker)
 
 
+def test_pick_new_output_derives_blank_schema_and_remembers_path(tmp_path, monkeypatch):
+    """pick_new_output should not pop a real file dialog in tests -- patch
+    QFileDialog.getSaveFileName to return a fixed path, then check the
+    derived file has the real schema and Memory remembers it as the
+    default for next time."""
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
+
+    from oilapp.review import Memory
+    from oilapp.ui.main_window import ReviewTab
+
+    QApplication.instance() or QApplication([])
+    tracker = _real_tracker()
+    if tracker is None:
+        pytest.skip("real tracker not available")
+
+    root = tmp_path / "app"
+    root.mkdir()
+    dest = tmp_path / "chosen" / "my_new_output.xlsx"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(dest), "")))
+
+    root_edit = QLineEdit(str(root))
+    tab = ReviewTab(root_edit)
+    tab.pick_new_output()
+
+    assert dest.exists()
+    assert tab.tracker_edit.text() == str(dest)
+    assert Memory(root).tracker_path() == dest
+
+    from openpyxl import load_workbook
+    wb = load_workbook(dest, read_only=True, data_only=True)
+    assert "Oil samples" in wb.sheetnames
+    rows = [r for r in wb["Oil samples"].iter_rows(min_row=4, values_only=True) if any(v not in (None, "") for v in r)]
+    assert rows == []  # blank, no data rows copied from the real tracker
+
+
+def test_pick_schema_source_persists_and_is_used_by_new_output(tmp_path, monkeypatch):
+    """Changing the schema source (settings-level) should make the NEXT
+    'New file' derive from that file instead of the bundled default."""
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
+
+    from oilapp.review import Memory
+    from oilapp.ui.main_window import ReviewTab
+
+    QApplication.instance() or QApplication([])
+    tracker = _real_tracker()
+    if tracker is None:
+        pytest.skip("real tracker not available")
+
+    root = tmp_path / "app"
+    root.mkdir()
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(tracker), "")))
+    root_edit = QLineEdit(str(root))
+    tab = ReviewTab(root_edit)
+    tab.pick_schema_source()
+
+    assert Memory(root).schema_source() == tracker
+
+    dest = tmp_path / "out.xlsx"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(dest), "")))
+    tab.pick_new_output()
+    assert dest.exists()
+
+
 def test_review_tab_fills_from_archived_pdfs(tmp_path):
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -72,7 +141,7 @@ def test_review_tab_fills_from_archived_pdfs(tmp_path):
     # Build without a tracker set yet: refuses with a message, builds nothing.
     tab.build()
     assert tab.items == []
-    assert "tracker" in tab.result.toPlainText().lower()
+    assert "output file" in tab.result.toPlainText().lower()
 
     tracker = _real_tracker()
     if tracker is None:
