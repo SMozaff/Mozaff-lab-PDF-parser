@@ -642,4 +642,7 @@ def main():
 
 
 if __name__ == "__main__":
+    import multiprocessing
+
+    multiprocessing.freeze_support()  # required for worker processes in the frozen exe
     raise SystemExit(main())

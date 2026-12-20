@@ -142,14 +142,21 @@ def build_cases(root: Path, progress=None):
     cases_out = []
     emit = progress or noop
     total = len(by_archive)
-    for i, (archive_rel, index_rows) in enumerate(by_archive.items(), 1):
-        emit(Event("extract", f"Parsing {archive_rel}", index=i, total=total))
-        pdf = root / archive_rel
-        if not pdf.exists():
-            emit(Event("extract", f"error: missing archive file {archive_rel}", index=i, total=total,
+    for archive_rel in by_archive:
+        if not (root / archive_rel).exists():
+            emit(Event("extract", f"error: missing archive file {archive_rel}", index=1, total=total,
                        level="error", outcome="error"))
-            raise FileNotFoundError(f"Index row points to a missing archive file: {pdf}")
-        cases, flags = parse_file(pdf)
+            raise FileNotFoundError(f"Index row points to a missing archive file: {root / archive_rel}")
+    from .workers import parse_many
+
+    parsed = parse_many([root / a for a in by_archive], "extract", emit)
+    for i, (archive_rel, index_rows) in enumerate(by_archive.items(), 1):
+        kind, value = parsed[root / archive_rel]
+        if kind == "err":
+            emit(Event("extract", f"error: {archive_rel}: {value}", index=i, total=total,
+                       level="error", outcome="error"))
+            raise value
+        cases, flags = value
         emit(Event("extract", f"extracted: {archive_rel} - {len(cases)} case(s)", index=i, total=total,
                    level="ok", outcome="extracted"))
         serial_by_lab = {str(r[col["Lab ID"]]): r for r in index_rows}

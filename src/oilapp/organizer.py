@@ -143,6 +143,12 @@ def organize(root: Path, now=None, progress=None) -> list:
     pdfs = sorted(inbox.glob("*.pdf"))
     total = len(pdfs)
 
+    # Parse every Inbox PDF in worker processes first (the slow part); the loop
+    # below stays sequential because it moves files and appends to Index.xlsx.
+    from .workers import parse_many
+
+    parsed = parse_many(pdfs, "organize", emit)
+
     def add(fr):
         results.append(fr)
         level = {"moved": "ok", "duplicate": "warn", "held": "warn"}.get(fr.action, "error")
@@ -162,7 +168,10 @@ def organize(root: Path, now=None, progress=None) -> list:
                 add(FileResult(src.name, "duplicate", "SHA-256 already in Index"))
                 continue
 
-            cases, _flags = parse_file(src)
+            kind, value = parsed[src]
+            if kind == "err":
+                raise value
+            cases, _flags = value
             if not cases:
                 add(FileResult(src.name, "held", "no cases found"))
                 continue
