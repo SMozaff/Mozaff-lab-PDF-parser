@@ -47,6 +47,7 @@ from .asset import resolve_site
 from .mapping import sample_records
 from .parser import parse_file
 from .rawdata import _existing_tracker_lab_ids, write_rawdata
+from .progress import Event, noop
 from .tracker import merge_selected
 
 MEMORY_REL = Path("config") / "memory.json"
@@ -120,7 +121,7 @@ class Memory:
         self._save()
 
 
-def build_cases(root: Path):
+def build_cases(root: Path, progress=None):
     """Verify + load: every Index row with status Moved, parsed from its archive file.
 
     Returns a list of case dicts. Each carries _serial, _archive_path, _source_file
@@ -139,11 +140,18 @@ def build_cases(root: Path):
         by_archive.setdefault(r[col["Archive path"]], []).append(r)
 
     cases_out = []
-    for archive_rel, index_rows in by_archive.items():
+    emit = progress or noop
+    total = len(by_archive)
+    for i, (archive_rel, index_rows) in enumerate(by_archive.items(), 1):
+        emit(Event("extract", f"Parsing {archive_rel}", index=i, total=total))
         pdf = root / archive_rel
         if not pdf.exists():
+            emit(Event("extract", f"error: missing archive file {archive_rel}", index=i, total=total,
+                       level="error", outcome="error"))
             raise FileNotFoundError(f"Index row points to a missing archive file: {pdf}")
         cases, flags = parse_file(pdf)
+        emit(Event("extract", f"extracted: {archive_rel} - {len(cases)} case(s)", index=i, total=total,
+                   level="ok", outcome="extracted"))
         serial_by_lab = {str(r[col["Lab ID"]]): r for r in index_rows}
         for c in cases:
             r = serial_by_lab.get(c["lab_id"])
@@ -158,7 +166,7 @@ def build_cases(root: Path):
     return cases_out
 
 
-def extract(root: Path, tracker_path=None):
+def extract(root: Path, tracker_path=None, progress=None):
     """Extract: write RawData.xlsx for every archived case. Returns the cases."""
     root = Path(root)
     if not (root / "Index.xlsx").exists():
@@ -166,7 +174,7 @@ def extract(root: Path, tracker_path=None):
             f"No Index.xlsx in {root}. Run step 1 (Organize Inbox) on your "
             "PDFs first, and make sure the working folder is the one where "
             "Organize put them.")
-    cases = build_cases(root)
+    cases = build_cases(root, progress=progress)
     flags_by_lab = {c["lab_id"]: c["_flags"] for c in cases}
     write_rawdata(root / "RawData.xlsx", cases, tracker_path=tracker_path,
                   flags_by_lab_id=flags_by_lab)
@@ -246,7 +254,7 @@ def apply_overrides(case: dict, overrides: dict) -> tuple[dict, list]:
     return out, unapplied
 
 
-def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None):
+def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None, progress=None):
     """Merge the selected, not-already-in-tracker items. One merge per archived file.
 
     Each merge_selected call makes its own backup (Sec. 11). Returns a list of
@@ -270,8 +278,18 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
         key = (case["_serial"], case["_archive_path"])
         groups.setdefault(key, {})[it.case_index] = eff
     reports = []
-    for (serial, archive_path), by_idx in groups.items():
-        rep = merge_selected(tracker_copy, list(by_idx.values()), backups_dir,
-                             serial=serial, archive_path=archive_path, asset_memory=memory)
+    emit = progress or noop
+    total = len(groups)
+    for i, ((serial, archive_path), by_idx) in enumerate(groups.items(), 1):
+        emit(Event("merge", f"Merging {serial} ({archive_path})", index=i, total=total))
+        try:
+            rep = merge_selected(tracker_copy, list(by_idx.values()), backups_dir,
+                                 serial=serial, archive_path=archive_path, asset_memory=memory)
+        except Exception as exc:  # noqa: BLE001 - reported per group, then re-raised
+            emit(Event("merge", f"error: {serial}: {exc}", index=i, total=total,
+                       level="error", outcome="error"))
+            raise
+        emit(Event("merge", f"merged: {serial} - new rows {rep.new_rows}, filled cells {rep.filled_cells}",
+                   index=i, total=total, level="ok", outcome="merged"))
         reports.append((serial, archive_path, rep))
     return reports

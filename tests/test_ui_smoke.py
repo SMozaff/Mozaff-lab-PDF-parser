@@ -147,7 +147,9 @@ def test_review_tab_fills_from_archived_pdfs(tmp_path):
     if tracker is None:
         pytest.skip("real tracker not available")
     tab.tracker_edit.setText(str(tracker))
+    _timer = _auto_close_progress_dialogs()
     tab.build()
+    _timer.stop()
     assert tab.table.rowCount() == len(tab.items) > 0
     assert tab.table.rowCount() == len(tab._row_items)
     assert app is not None
@@ -227,6 +229,25 @@ def test_in_app_icons_render_and_app_icon_files_exist():
     assert (ROOT / "assets" / "icon.ico").exists()
 
 
+
+def _auto_close_progress_dialogs():
+    """Modal progress dialogs wait for the user's Close click; tests close them."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    def tick():
+        for w in QApplication.topLevelWidgets():
+            if isinstance(w, ProgressDialog) and not w._running and w.isVisible():
+                w.accept()
+
+    timer = QTimer()
+    timer.timeout.connect(tick)
+    timer.start(50)
+    return timer
+
+
 def test_first_run_opens_maximized_then_normal(tmp_path, monkeypatch):
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -260,3 +281,35 @@ def test_about_dialog_builds_with_credits_and_version():
     assert dlg.isModal()
     texts = " ".join(lbl.text() for lbl in dlg.findChildren(QLabel))
     assert APP_NAME in texts and APP_VERSION in texts and "PySide6" in texts
+
+
+def test_progress_dialog_counts_outcomes_and_reports_result():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from oilapp.progress import Event
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    QApplication.instance() or QApplication([])
+    dlg = ProgressDialog("test")
+    got = {}
+
+    def job(emit):
+        emit(Event("organize", "Checking a.pdf", index=1, total=3))
+        emit(Event("organize", "moved: a.pdf", index=1, total=3, level="ok", outcome="moved"))
+        emit(Event("organize", "error: b.pdf", index=2, total=3, level="error", outcome="error"))
+        emit(Event("organize", "duplicate: c.pdf", index=3, total=3, level="warn", outcome="duplicate"))
+        return "ok-result"
+
+    _timer = _auto_close_progress_dialogs()
+    dlg.run(job, lambda r: got.setdefault("done", r), lambda m: got.setdefault("fail", m))
+    assert got == {"done": "ok-result"}
+    assert dlg._labels["total"].text() == "3"
+    assert dlg._labels["completed"].text() == "3"
+    assert dlg._labels["successful"].text() == "1"
+    assert dlg._labels["corrupted"].text() == "1"
+    assert dlg._labels["skipped"].text() == "1"
+    assert dlg.close_btn.isEnabled()
+    _timer.stop()

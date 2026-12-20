@@ -1,0 +1,140 @@
+"""Modal progress monitor: bar, summary counters and a terminal-style log.
+
+The work runs in a worker thread and reports through Event objects; the
+dialog only touches widgets from the GUI thread.
+"""
+from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QDialog, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
+)
+
+from oilapp.ui.progress_matrix import MatrixState, MatrixWidget
+
+SUCCESS = {"moved", "extracted", "merged"}
+SKIPPED = {"duplicate", "held"}
+CORRUPTED = {"error"}
+
+
+class _Worker(QThread):
+    event = Signal(object)
+    succeeded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self._fn = fn
+
+    def run(self):
+        try:
+            result = self._fn(self.event.emit)
+        except Exception as exc:  # noqa: BLE001 - shown in the monitor
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            return
+        self.succeeded.emit(result)
+
+
+class ProgressDialog(QDialog):
+    def __init__(self, title: str, parent=None, matrix_state: MatrixState = None):
+        super().__init__(parent)
+        self.matrix_state = matrix_state or MatrixState()
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.resize(640, 520)
+        self._running = False
+        self._counts = {"total": 0, "completed": 0, "successful": 0, "skipped": 0, "corrupted": 0}
+
+        lay = QVBoxLayout(self)
+        self.status = QLabel("Starting...")
+        self.matrix = MatrixWidget(self.matrix_state)
+
+        grid = QGridLayout()
+        self._labels = {}
+        names = [("total", "Total"), ("completed", "Completed"), ("successful", "Successful"),
+                 ("skipped", "Held / skipped"), ("corrupted", "Corrupted")]
+        for col, (key, caption) in enumerate(names):
+            grid.addWidget(QLabel(caption), 0, col)
+            value = QLabel("0")
+            value.setStyleSheet("font-weight: 600;")
+            self._labels[key] = value
+            grid.addWidget(value, 1, col)
+
+        self.log = QPlainTextEdit(readOnly=True)
+        mono = QFont("Monospace")
+        mono.setStyleHint(QFont.Monospace)
+        self.log.setFont(mono)
+        self.log.setStyleSheet("background:#0B1F44; color:#E6EEFF; border-radius:8px; padding:8px;")
+
+        self.close_btn = QPushButton("Close")
+        self.close_btn.setEnabled(False)
+        self.close_btn.clicked.connect(self.accept)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.close_btn)
+
+        lay.addWidget(self.status)
+        lay.addWidget(self.matrix)
+        lay.addLayout(grid)
+        lay.addWidget(self.log, 1)
+        lay.addLayout(buttons)
+
+    # --- running a job -------------------------------------------------
+    def run(self, fn, on_done, on_fail):
+        """fn(emit) runs in a worker thread. Blocks (modal) until it finishes."""
+        self._on_done, self._on_fail = on_done, on_fail
+        self._running = True
+        self.matrix_state.reset()
+        self._worker = _Worker(fn)
+        self._worker.event.connect(self.handle)
+        self._worker.succeeded.connect(self._ok)
+        self._worker.failed.connect(self._bad)
+        self._worker.start()
+        result = self.exec()
+        self._worker.wait()
+        return result
+
+    def _ok(self, result):
+        self._finish("Finished.")
+        self._on_done(result)
+
+    def _bad(self, message: str):
+        self._finish(f"Stopped: {message}")
+        self._on_fail(message)
+
+    def _finish(self, text: str):
+        self._running = False
+        self.status.setText(text)
+        if text.startswith("Finished"):
+            self.matrix_state.advance_to(100)
+            self.matrix_state.completing = True
+        self.close_btn.setEnabled(True)
+
+    # --- events from the worker -----------------------------------------
+    def handle(self, event):
+        self.status.setText(event.message)
+        if event.total:
+            self._counts["total"] = event.total
+            self.matrix_state.advance_to(100 * event.index / event.total if event.index else 0)
+            self.matrix.update()
+        if event.outcome:
+            self._counts["completed"] += 1
+            if event.outcome in SUCCESS:
+                self._counts["successful"] += 1
+            elif event.outcome in SKIPPED:
+                self._counts["skipped"] += 1
+            elif event.outcome in CORRUPTED:
+                self._counts["corrupted"] += 1
+        for key, label in self._labels.items():
+            label.setText(str(self._counts[key]))
+        self.log.appendPlainText(f"[{event.level.upper():5}] {event.message}")
+
+    def closeEvent(self, ev):
+        if self._running:
+            ev.ignore()  # cannot close while work is still running
+        else:
+            super().closeEvent(ev)
+
+    def reject(self):
+        if self._running:
+            return
+        super().reject()

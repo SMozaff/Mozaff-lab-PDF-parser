@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 from collections import Counter
+from .progress import Event, noop
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -122,7 +123,7 @@ def _unique_dest(folder: Path, name: str) -> Path:
     return dest
 
 
-def organize(root: Path, now=None) -> list:
+def organize(root: Path, now=None, progress=None) -> list:
     """Process every PDF in root/Inbox. Returns one FileResult per file.
 
     Never overwrites an archived file. Files that cannot be placed safely
@@ -135,11 +136,21 @@ def organize(root: Path, now=None) -> list:
     index_path = root / "Index.xlsx"
     now = now or datetime.datetime.now()
     results = []
+    emit = progress or noop
 
     inbox.mkdir(parents=True, exist_ok=True)
     existing_shas, existing_labs = _index_state(index_path)
+    pdfs = sorted(inbox.glob("*.pdf"))
+    total = len(pdfs)
 
-    for src in sorted(inbox.glob("*.pdf")):
+    def add(fr):
+        results.append(fr)
+        level = {"moved": "ok", "duplicate": "warn", "held": "warn"}.get(fr.action, "error")
+        emit(Event("organize", f"{fr.action}: {fr.name} - {fr.detail}".rstrip(" -"),
+                   index=i, total=total, level=level, outcome=fr.action))
+
+    for i, src in enumerate(pdfs, 1):
+        emit(Event("organize", f"Checking {src.name}", index=i, total=total))
         try:
             sha = _sha256(src)
             size = src.stat().st_size
@@ -148,18 +159,18 @@ def organize(root: Path, now=None) -> list:
                 dup_dir = inbox / "Duplicates"
                 dup_dir.mkdir(exist_ok=True)
                 shutil.move(str(src), str(_unique_dest(dup_dir, src.name)))
-                results.append(FileResult(src.name, "duplicate", "SHA-256 already in Index"))
+                add(FileResult(src.name, "duplicate", "SHA-256 already in Index"))
                 continue
 
             cases, _flags = parse_file(src)
             if not cases:
-                results.append(FileResult(src.name, "held", "no cases found"))
+                add(FileResult(src.name, "held", "no cases found"))
                 continue
 
             lab_counts = Counter(c["lab_id"] for c in cases)
             dup_in_file = [k for k, v in lab_counts.items() if v > 1]
             if dup_in_file:
-                results.append(FileResult(
+                add(FileResult(
                     src.name, "held", "DUPLICATE_LAB_ID_IN_FILE: " + ", ".join(dup_in_file)))
                 continue
 
@@ -204,11 +215,11 @@ def organize(root: Path, now=None) -> list:
 
             existing_shas.add(sha)
             existing_labs.update(c["lab_id"] for c in cases)
-            results.append(FileResult(
+            add(FileResult(
                 src.name, "moved", f"{len(cases)} case(s)", serial, archive_rel, file_flags))
         except OrganizeError:
             raise
         except Exception as exc:  # noqa: BLE001 - report per file, keep going
-            results.append(FileResult(src.name, "error", f"{type(exc).__name__}: {exc}"))
+            add(FileResult(src.name, "error", f"{type(exc).__name__}: {exc}"))
 
     return results

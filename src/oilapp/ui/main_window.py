@@ -160,12 +160,16 @@ class OrganizeTab(QWidget):
         self._report_intake(result)
 
     def run_organize(self):
+        from oilapp.ui.progress_dialog import ProgressDialog
+
         root = self.root()
-        try:
-            results = organize(root)
-        except Exception as exc:  # noqa: BLE001 - shown to user, never swallowed
-            self.log.append(f"STOPPED: {exc}")
-            return
+        ProgressDialog("Organize Inbox", self, getattr(self.window(), "matrix_state", None)).run(
+            lambda emit: organize(root, progress=emit),
+            self._organize_done,
+            lambda msg: self.log.append(f"STOPPED: {msg}"),
+        )
+
+    def _organize_done(self, results):
         if not results:
             self.log.append("Inbox is empty. Add some PDF files above, then click Organize Inbox again.")
         for r in results:
@@ -345,8 +349,17 @@ class ReviewTab(QWidget):
             self.result.append("Choose an output file first (\u201cNew file...\u201d or \u201cExisting file...\u201d above).")
             return
         tracker = Path(self.tracker_edit.text())
+        from oilapp.ui.progress_dialog import ProgressDialog
+
+        ProgressDialog("Build review", self, getattr(self.window(), "matrix_state", None)).run(
+            lambda emit: extract(root, tracker_path=tracker, progress=emit),
+            lambda cases: self._build_done(cases, root, tracker),
+            lambda msg: self.result.append(f"STOPPED: {msg}"),
+        )
+
+    def _build_done(self, cases, root, tracker):
         try:
-            self.cases = extract(root, tracker_path=tracker)
+            self.cases = cases
             self.memory = Memory(root)
             self.items = build_items(self.cases, tracker_path=tracker, memory=self.memory)
         except Exception as exc:  # noqa: BLE001
@@ -481,11 +494,17 @@ class ReviewTab(QWidget):
         if tracker is None or not tracker.exists():
             self.result.append("Choose an output file first.")
             return
-        try:
-            reports = merge_items(self.items, self.cases, tracker, self.root() / "Backups", memory=self.memory)
-        except Exception as exc:  # noqa: BLE001
-            self.result.append(f"MERGE STOPPED: {exc}")
-            return
+        from oilapp.ui.progress_dialog import ProgressDialog
+
+        items, cases, memory = self.items, self.cases, self.memory
+        backups = self.root() / "Backups"
+        ProgressDialog("Parse and merge", self, getattr(self.window(), "matrix_state", None)).run(
+            lambda emit: merge_items(items, cases, tracker, backups, memory=memory, progress=emit),
+            self._merge_done,
+            lambda msg: self.result.append(f"MERGE STOPPED: {msg}"),
+        )
+
+    def _merge_done(self, reports):
         for serial, archive_path, rep in reports:
             self.result.append(
                 f"{serial} ({archive_path}): new rows {rep.new_rows}, filled cells {rep.filled_cells}, "
@@ -498,6 +517,10 @@ class ReviewTab(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        from oilapp.ui.progress_matrix import MatrixState
+
+        # Shared across sections: the matrix shows the whole process.
+        self.matrix_state = MatrixState()
         self.setWindowTitle(APP_NAME)
         help_menu = self.menuBar().addMenu("Help")
         about_action = QAction(f"About {APP_NAME}", self)
