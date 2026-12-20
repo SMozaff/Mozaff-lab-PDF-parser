@@ -29,3 +29,8 @@ DEFAULT_SCHEMA_SOURCE = ROOT / "Oil_Analysis_Five_Projects_1405_PDF_Import.xlsx"
 def load_manifest(path: Path = MANIFEST_PATH) -> dict:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+# Product identity shown in the window title, splash and About dialog.
+# APP_VERSION is kept in step with pyproject.toml by hand.
+APP_NAME = "Mozaff PDF Parser"
+APP_VERSION = "0.1.0"

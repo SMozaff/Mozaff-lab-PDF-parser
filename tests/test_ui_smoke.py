@@ -225,3 +225,38 @@ def test_in_app_icons_render_and_app_icon_files_exist():
         assert not fn().isNull()
     assert (ROOT / "assets" / "icon.png").exists()
     assert (ROOT / "assets" / "icon.ico").exists()
+
+
+def test_first_run_opens_fullscreen_then_normal(tmp_path, monkeypatch):
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    import oilapp.ui.main_window as mw
+
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(mw, "_app_root", lambda: tmp_path)
+
+    first = mw.MainWindow()
+    mw._show_main_window(first)
+    assert first.isFullScreen()
+    assert (tmp_path / "config" / "ui.json").exists()
+
+    second = mw.MainWindow()
+    mw._show_main_window(second)
+    assert not second.isFullScreen()
+
+
+def test_about_dialog_builds_with_credits_and_version():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from oilapp.config import APP_NAME, APP_VERSION
+    from oilapp.ui.about import AboutDialog
+
+    QApplication.instance() or QApplication([])
+    dlg = AboutDialog()
+    assert dlg.isModal()
+    texts = " ".join(lbl.text() for lbl in dlg.findChildren(QLabel))
+    assert APP_NAME in texts and APP_VERSION in texts and "PySide6" in texts

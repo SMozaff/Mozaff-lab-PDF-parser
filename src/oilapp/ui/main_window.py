@@ -35,14 +35,14 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from oilapp.config import DEFAULT_SCHEMA_SOURCE
+from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
 from oilapp.organizer import organize
@@ -498,7 +498,11 @@ class ReviewTab(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Oil Analysis Importer")
+        self.setWindowTitle(APP_NAME)
+        help_menu = self.menuBar().addMenu("Help")
+        about_action = QAction(f"About {APP_NAME}", self)
+        about_action.triggered.connect(self.show_about)
+        help_menu.addAction(about_action)
         self.root_edit = QLineEdit(str(_app_root()))
         self.root_edit.setReadOnly(True)
         pick = QPushButton("Change folder...")
@@ -526,6 +530,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.resize(1200, 750)
 
+    def show_about(self):
+        from oilapp.ui.about import AboutDialog
+        AboutDialog(self).exec()
+
     def pick_root(self):
         path = QFileDialog.getExistingDirectory(self, "OilApp folder", self.root_edit.text())
         if path:
@@ -535,17 +543,42 @@ class MainWindow(QMainWindow):
 SPLASH_MIN_MS = 3000  # hold the splash at least this long, even if startup is faster
 
 
+def _first_run_marker() -> Path:
+    return _app_root() / "config" / "ui.json"
+
+
+def _is_first_run() -> bool:
+    return not _first_run_marker().exists()
+
+
+def _mark_first_run_done():
+    marker = _first_run_marker()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text('{"first_run_done": true}\n', encoding="utf-8")
+
+
+def _show_main_window(win):
+    """The first launch opens full screen; later launches open normally."""
+    if _is_first_run():
+        win.showFullScreen()
+        try:
+            _mark_first_run_done()
+        except OSError:
+            pass  # not fatal: worst case the next launch is also full screen
+    else:
+        win.show()
+
+
 def main():
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QSplashScreen
 
     from oilapp.config import ROOT
+    from oilapp.ui import theme
 
     app = QApplication(sys.argv)
-    from oilapp.ui import theme
+    app.setApplicationName(APP_NAME)
     theme.apply(app)
-    # Icon set here so it applies on every platform in dev runs too; the
-    # packaged builds also carry it (Windows .exe icon, AppImage icon).
     icon_path = ROOT / "assets" / "icon.png"
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
@@ -553,15 +586,17 @@ def main():
     splash_path = ROOT / "assets" / "splash.png"
     if not splash_path.exists():
         win = MainWindow()
-        win.show()
+        _show_main_window(win)
         return app.exec()
 
-    # Splash first, painted, with its 3-second clock started NOW. The window
-    # is built only after the event loop is running, so the splash actually
-    # paints instead of freezing behind a blocking constructor.
+    # Splash stays above every other window while the app loads (frameless,
+    # always on top), and its 3-second hold starts when it appears. The
+    # window is built after the event loop starts so the splash paints.
     pix = QPixmap(str(splash_path)).scaledToWidth(480, Qt.SmoothTransformation)
     splash = QSplashScreen(pix)
+    splash.setWindowFlags(Qt.SplashScreen | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
     splash.show()
+    splash.raise_()
 
     state = {"win": None, "min_elapsed": False}
 
@@ -571,7 +606,7 @@ def main():
 
     def _load():
         state["win"] = MainWindow()
-        state["win"].show()
+        _show_main_window(state["win"])
         _finish_if_ready()
 
     def _min_time_done():
