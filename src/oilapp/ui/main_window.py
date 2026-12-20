@@ -34,7 +34,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
@@ -563,7 +563,58 @@ class MainWindow(QMainWindow):
             self.root_edit.setText(path)
 
 
-SPLASH_MIN_MS = 3000  # hold the splash at least this long, even if startup is faster
+SPLASH_MIN_MS = 3000  # the splash cannot be closed before this, even if startup is faster
+
+
+class SplashWindow(QWidget):
+    """Startup splash: a normal, always-on-top window that the user must close.
+
+    The main window is shown only after this window is closed, and closing is
+    allowed only once the app is ready and the minimum time has passed.
+    """
+
+    startup_closed = Signal()
+
+    def __init__(self, pixmap, min_ms: int):
+        super().__init__(None, Qt.Window | Qt.WindowStaysOnTopHint)
+        self.setWindowTitle(APP_NAME)
+        self._ready = False
+        self._min_done = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        img = QLabel()
+        img.setPixmap(pixmap)
+        img.setAlignment(Qt.AlignCenter)
+        lay.addWidget(img)
+        self.status = QLabel("Loading...")
+        self.status.setAlignment(Qt.AlignCenter)
+        self.status.setStyleSheet("color:#0B1F44; padding:6px;")
+        lay.addWidget(self.status)
+        self.setFixedSize(self.sizeHint())
+        QTimer.singleShot(min_ms, self._mark_min_done)
+
+    def mark_ready(self):
+        self._ready = True
+        self._refresh()
+
+    def _mark_min_done(self):
+        self._min_done = True
+        self._refresh()
+
+    def can_close(self) -> bool:
+        return self._ready and self._min_done
+
+    def _refresh(self):
+        if self.can_close():
+            self.status.setText(f"Ready. Close this window to open {APP_NAME}.")
+
+    def closeEvent(self, ev):
+        if not self.can_close():
+            ev.ignore()
+            return
+        ev.accept()
+        self.startup_closed.emit()
 
 
 def _first_run_marker() -> Path:
@@ -593,9 +644,6 @@ def _show_main_window(win):
 
 
 def main():
-    from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QSplashScreen
-
     from oilapp.config import ROOT
     from oilapp.ui import theme
 
@@ -612,31 +660,23 @@ def main():
         _show_main_window(win)
         return app.exec()
 
-    # Splash stays above every other window while the app loads (frameless,
-    # always on top), and its 3-second hold starts when it appears. The
-    # window is built after the event loop starts so the splash paints.
+    # The main window is built in the background while the splash waits. It is
+    # shown only after the user closes the splash window.
     pix = QPixmap(str(splash_path)).scaledToWidth(480, Qt.SmoothTransformation)
-    splash = QSplashScreen(pix)
-    splash.setWindowFlags(Qt.SplashScreen | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
-    splash.show()
-    splash.raise_()
-
-    state = {"win": None, "min_elapsed": False}
-
-    def _finish_if_ready():
-        if state["win"] is not None and state["min_elapsed"]:
-            splash.finish(state["win"])
+    splash = SplashWindow(pix, SPLASH_MIN_MS)
+    state = {"win": None}
 
     def _load():
         state["win"] = MainWindow()
+        splash.mark_ready()
+
+    def _on_splash_closed():
         _show_main_window(state["win"])
-        _finish_if_ready()
 
-    def _min_time_done():
-        state["min_elapsed"] = True
-        _finish_if_ready()
-
-    QTimer.singleShot(SPLASH_MIN_MS, _min_time_done)
+    splash.startup_closed.connect(_on_splash_closed)
+    splash.show()
+    splash.raise_()
+    splash.activateWindow()
     QTimer.singleShot(0, _load)
     return app.exec()
 

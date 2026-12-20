@@ -313,3 +313,27 @@ def test_progress_dialog_counts_outcomes_and_reports_result():
     assert dlg._labels["skipped"].text() == "1"
     assert dlg.close_btn.isEnabled()
     _timer.stop()
+
+
+def test_splash_window_cannot_close_until_ready_and_min_time():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QCloseEvent, QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    import oilapp.ui.main_window as mw
+    from oilapp.config import ROOT
+
+    QApplication.instance() or QApplication([])
+    pix = QPixmap(str(ROOT / "assets" / "splash.png")).scaledToWidth(480)
+    splash = mw.SplashWindow(pix, min_ms=10_000)
+    assert splash.windowFlags() & mw.Qt.WindowStaysOnTopHint
+
+    ev = QCloseEvent()
+    splash.closeEvent(ev)
+    assert not ev.isAccepted()  # not ready and not yet 3 s
+    splash.mark_ready()
+    splash._min_done = True
+    ev = QCloseEvent()
+    splash.closeEvent(ev)
+    assert ev.isAccepted()
