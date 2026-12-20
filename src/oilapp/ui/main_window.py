@@ -29,6 +29,7 @@ Workflow decision (2026-12-19, superseding the 2026-12-18 note above):
      Existing (vs. a different path) on every run, unlike the 2026-12-18
      "one tracker forever" design this replaces.
 """
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -62,6 +63,12 @@ EDITABLE_FIELDS = [
 
 def _app_root() -> Path:
     # Frozen (PyInstaller) builds keep config/Inbox/... beside the executable.
+    # AppImage: the binary runs from a read-only mount, so use the folder
+    # holding the .AppImage file itself, which the AppImage runtime exposes
+    # as $APPIMAGE.
+    appimage = os.environ.get("APPIMAGE")
+    if appimage:
+        return Path(appimage).resolve().parent
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path.cwd()

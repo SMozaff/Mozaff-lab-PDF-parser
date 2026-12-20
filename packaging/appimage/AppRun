@@ -1,0 +1,5 @@
+#!/bin/sh
+# Entry point inside the AppImage. $APPDIR is the mounted AppImage root.
+# The app picks its working folder from $APPIMAGE (the .AppImage file's folder),
+# so Inbox/, Archive/, Index.xlsx etc. are created beside the .AppImage file.
+exec "$APPDIR/usr/bin/OilApp" "$@"

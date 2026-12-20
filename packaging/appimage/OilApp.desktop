@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Oil Analysis Importer
+Comment=Import oil analysis PDFs into the maintenance tracker
+Exec=OilApp
+Icon=OilApp
+Terminal=false
+Categories=Office;

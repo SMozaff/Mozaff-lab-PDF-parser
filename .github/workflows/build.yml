@@ -30,12 +30,21 @@ jobs:
           python -m pip install pyinstaller
       - name: Build single-file app (not cross-built, per blueprint section 13)
         run: pyinstaller --noconfirm --clean OilApp.spec
+      - name: Build AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: bash packaging/appimage/build_appimage.sh dist/OilApp dist/appimage
       - name: Upload build (Linux)
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: OilApp-${{ runner.os }}
           path: dist/OilApp
+      - name: Upload AppImage (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OilApp-${{ runner.os }}-AppImage
+          path: dist/appimage/OilApp-x86_64.AppImage
       - name: Upload build (Windows)
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
