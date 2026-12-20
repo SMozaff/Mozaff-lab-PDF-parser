@@ -210,3 +210,18 @@ def test_splash_image_is_bundled_and_loads():
     splash = ROOT / "assets" / "splash.png"
     assert splash.exists()
     assert not QPixmap(str(splash)).isNull()
+
+
+def test_in_app_icons_render_and_app_icon_files_exist():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from oilapp.config import ROOT
+    from oilapp.ui import icons
+
+    QApplication.instance() or QApplication([])
+    for fn in (icons.import_pdf, icons.extract_data, icons.validate, icons.export_excel):
+        assert not fn().isNull()
+    assert (ROOT / "assets" / "icon.png").exists()
+    assert (ROOT / "assets" / "icon.ico").exists()

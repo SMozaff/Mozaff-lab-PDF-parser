@@ -5,8 +5,9 @@
 # Needs: appimagetool (set APPIMAGETOOL to its path, or it is downloaded).
 set -euo pipefail
 
-BIN="${1:?usage: build_appimage.sh <OilApp binary> <output dir>}"
-OUT="${2:?usage: build_appimage.sh <OilApp binary> <output dir>}"
+BIN="${1:?usage: build_appimage.sh <OilApp binary> <output dir> <icon png>}"
+OUT="${2:?usage: build_appimage.sh <OilApp binary> <output dir> <icon png>}"
+ICON="${3:?usage: build_appimage.sh <OilApp binary> <output dir> <icon png>}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ARCH="${ARCH:-x86_64}"
 
@@ -22,20 +23,8 @@ cp "$HERE/OilApp.desktop" "$APPDIR/OilApp.desktop"
 cp "$HERE/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
 
-# Icon: a plain placeholder PNG, generated with the Python standard library so
-# no image tools are needed. appimagetool requires an icon named in the .desktop.
-python3 - "$APPDIR/OilApp.png" <<'PY'
-import struct, sys, zlib
-w = h = 256
-rows = b"".join(b"\x00" + b"\x2f\x6b\xa8" * w for _ in range(h))  # solid blue
-def chunk(tag, data):
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-png = (b"\x89PNG\r\n\x1a\n"
-       + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-       + chunk(b"IDAT", zlib.compress(rows, 9))
-       + chunk(b"IEND", b""))
-open(sys.argv[1], "wb").write(png)
-PY
+# Icon: the app icon (assets/icon.png), named as the .desktop file expects.
+cp "$ICON" "$APPDIR/OilApp.png"
 
 TOOL="${APPIMAGETOOL:-}"
 if [ -z "$TOOL" ]; then

@@ -32,7 +32,7 @@ jobs:
         run: pyinstaller --noconfirm --clean OilApp.spec
       - name: Build AppImage (Linux)
         if: runner.os == 'Linux'
-        run: bash packaging/appimage/build_appimage.sh dist/OilApp dist/appimage
+        run: bash packaging/appimage/build_appimage.sh dist/OilApp dist/appimage assets/icon.png
       - name: Upload build (Linux)
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4

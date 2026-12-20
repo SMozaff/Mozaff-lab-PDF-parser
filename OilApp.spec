@@ -27,6 +27,7 @@ a = Analysis(
         ("config/Oil_Analysis_PDF_Scanning_Manifest.json", "config"),
         # Startup splash image (oilapp.ui.main_window.main).
         ("assets/splash.png", "assets"),
+        ("assets/icon.png", "assets"),
         # Bundled read-only as the DEFAULT schema source for "New file"
         # (oilapp.config.DEFAULT_SCHEMA_SOURCE / derive_blank_template):
         # never written to, never the user's own data -- only its sheet/
@@ -70,4 +71,5 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    icon="assets/icon.ico",
 )

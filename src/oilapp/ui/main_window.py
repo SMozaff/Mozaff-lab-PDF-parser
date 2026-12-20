@@ -35,7 +35,7 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSplitter,
@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 
 from oilapp.config import DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
+from oilapp.ui import icons
 from oilapp.organizer import organize
 from oilapp.review import Memory, build_items, extract, merge_items, render_page
 from oilapp.tracker import derive_blank_template
@@ -91,13 +92,17 @@ class OrganizeTab(QWidget):
         self.log = QTextEdit(readOnly=True)
 
         pick_files = QPushButton("Add PDF files...")
+        pick_files.setIcon(icons.import_pdf())
         pick_files.clicked.connect(self.pick_files)
         pick_zip = QPushButton("Add a zip of PDFs...")
+        pick_zip.setProperty("secondary", True)
         pick_zip.clicked.connect(self.pick_zip)
         pick_folder = QPushButton("Add a folder of PDFs...")
+        pick_folder.setProperty("secondary", True)
         pick_folder.clicked.connect(self.pick_folder)
 
         run = QPushButton("1. Organize Inbox")
+        run.setIcon(icons.extract_data())
         run.clicked.connect(self.run_organize)
 
         pick_row = QHBoxLayout()
@@ -203,6 +208,7 @@ class ReviewTab(QWidget):
         self.schema_source_btn.clicked.connect(self.pick_schema_source)
 
         build = QPushButton("2. Build review")
+        build.setIcon(icons.validate())
         build.clicked.connect(self.build)
 
         self.filter = QComboBox()
@@ -219,6 +225,7 @@ class ReviewTab(QWidget):
         text_btn = QPushButton("Resolve text...")
         text_btn.clicked.connect(self.resolve_text)
         merge_btn = QPushButton("4. Merge selected into output")
+        merge_btn.setIcon(icons.export_excel())
         merge_btn.clicked.connect(self.merge)
 
         tracker_row = QHBoxLayout()
@@ -529,30 +536,50 @@ SPLASH_MIN_MS = 3000  # hold the splash at least this long, even if startup is f
 
 
 def main():
-    import time
-
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QSplashScreen
 
     from oilapp.config import ROOT
 
-    started = time.monotonic()
     app = QApplication(sys.argv)
+    from oilapp.ui import theme
+    theme.apply(app)
+    # Icon set here so it applies on every platform in dev runs too; the
+    # packaged builds also carry it (Windows .exe icon, AppImage icon).
+    icon_path = ROOT / "assets" / "icon.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
 
-    splash = None
     splash_path = ROOT / "assets" / "splash.png"
-    if splash_path.exists():
-        pix = QPixmap(str(splash_path)).scaledToWidth(480, Qt.SmoothTransformation)
-        splash = QSplashScreen(pix)
-        splash.show()
-        app.processEvents()
+    if not splash_path.exists():
+        win = MainWindow()
+        win.show()
+        return app.exec()
 
-    win = MainWindow()
-    win.show()
+    # Splash first, painted, with its 3-second clock started NOW. The window
+    # is built only after the event loop is running, so the splash actually
+    # paints instead of freezing behind a blocking constructor.
+    pix = QPixmap(str(splash_path)).scaledToWidth(480, Qt.SmoothTransformation)
+    splash = QSplashScreen(pix)
+    splash.show()
 
-    if splash is not None:
-        remaining_ms = max(0, SPLASH_MIN_MS - int((time.monotonic() - started) * 1000))
-        QTimer.singleShot(remaining_ms, lambda: splash.finish(win))
+    state = {"win": None, "min_elapsed": False}
+
+    def _finish_if_ready():
+        if state["win"] is not None and state["min_elapsed"]:
+            splash.finish(state["win"])
+
+    def _load():
+        state["win"] = MainWindow()
+        state["win"].show()
+        _finish_if_ready()
+
+    def _min_time_done():
+        state["min_elapsed"] = True
+        _finish_if_ready()
+
+    QTimer.singleShot(SPLASH_MIN_MS, _min_time_done)
+    QTimer.singleShot(0, _load)
     return app.exec()
 
 
