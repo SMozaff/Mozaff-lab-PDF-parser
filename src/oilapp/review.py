@@ -161,6 +161,11 @@ def build_cases(root: Path):
 def extract(root: Path, tracker_path=None):
     """Extract: write RawData.xlsx for every archived case. Returns the cases."""
     root = Path(root)
+    if not (root / "Index.xlsx").exists():
+        raise FileNotFoundError(
+            f"No Index.xlsx in {root}. Run step 1 (Organize Inbox) on your "
+            "PDFs first, and make sure the working folder is the one where "
+            "Organize put them.")
     cases = build_cases(root)
     flags_by_lab = {c["lab_id"]: c["_flags"] for c in cases}
     write_rawdata(root / "RawData.xlsx", cases, tracker_path=tracker_path,
