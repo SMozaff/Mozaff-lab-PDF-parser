@@ -7,4 +7,4 @@ Two stages: Organize (serial, rename, archive, Index.xlsx) and Scan/Review/Merge
 - Parsing contract (machine-readable): `config/Oil_Analysis_PDF_Scanning_Manifest.json` (v1.2)
 - Audit of the parser against the tracker: `docs/audit_summary.md`
 
-Status: skeleton only. The parser, the Persian decoder and the flags are not implemented yet (see `NotImplementedError` stubs).
+Status: implemented. The parser (`src/oilapp/parser.py`, `layout.py`), the Persian decoder (`textdecode.py`) and the validation flags (`flags.py`) are in place; no `NotImplementedError` stubs remain. Golden and flag tests pass locally. The end-to-end parser test against the sample PDFs skips when those PDFs are absent, so run it with the sample files present before relying on it.
