@@ -525,10 +525,34 @@ class MainWindow(QMainWindow):
             self.root_edit.setText(path)
 
 
+SPLASH_MIN_MS = 3000  # hold the splash at least this long, even if startup is faster
+
+
 def main():
+    import time
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QSplashScreen
+
+    from oilapp.config import ROOT
+
+    started = time.monotonic()
     app = QApplication(sys.argv)
+
+    splash = None
+    splash_path = ROOT / "assets" / "splash.png"
+    if splash_path.exists():
+        pix = QPixmap(str(splash_path)).scaledToWidth(480, Qt.SmoothTransformation)
+        splash = QSplashScreen(pix)
+        splash.show()
+        app.processEvents()
+
     win = MainWindow()
     win.show()
+
+    if splash is not None:
+        remaining_ms = max(0, SPLASH_MIN_MS - int((time.monotonic() - started) * 1000))
+        QTimer.singleShot(remaining_ms, lambda: splash.finish(win))
     return app.exec()
 
 

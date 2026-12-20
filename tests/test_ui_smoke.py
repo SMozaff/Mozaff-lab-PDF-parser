@@ -196,3 +196,17 @@ def test_review_item_override_is_actually_applied_on_merge(tmp_path):
     device_col = header.index("Equipment description")
     row = next(r for r in ws.iter_rows(min_row=4) if r[lab_col].value == current_in_tracker.lab_id)
     assert overridden_name in str(row[device_col].value)
+
+
+def test_splash_image_is_bundled_and_loads():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    from oilapp.config import ROOT
+
+    QApplication.instance() or QApplication([])
+    splash = ROOT / "assets" / "splash.png"
+    assert splash.exists()
+    assert not QPixmap(str(splash)).isNull()
