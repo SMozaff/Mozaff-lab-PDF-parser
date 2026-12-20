@@ -558,16 +558,13 @@ def _mark_first_run_done():
 
 
 def _show_main_window(win):
-    """The first launch opens full screen; later launches open normally."""
+    """The first launch opens maximized; later launches open normally."""
     if _is_first_run():
-        # Set the state explicitly, then show: on some platforms
-        # showFullScreen() on a not-yet-shown window does not stick.
-        win.setWindowState(win.windowState() | Qt.WindowFullScreen)
-        win.show()
+        win.showMaximized()
         try:
             _mark_first_run_done()
         except OSError:
-            pass  # not fatal: worst case the next launch is also full screen
+            pass  # not fatal: worst case the next launch is also maximized
     else:
         win.show()
 

@@ -227,7 +227,7 @@ def test_in_app_icons_render_and_app_icon_files_exist():
     assert (ROOT / "assets" / "icon.ico").exists()
 
 
-def test_first_run_opens_fullscreen_then_normal(tmp_path, monkeypatch):
+def test_first_run_opens_maximized_then_normal(tmp_path, monkeypatch):
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
@@ -239,12 +239,12 @@ def test_first_run_opens_fullscreen_then_normal(tmp_path, monkeypatch):
 
     first = mw.MainWindow()
     mw._show_main_window(first)
-    assert first.isFullScreen()
+    assert first.isMaximized()
     assert (tmp_path / "config" / "ui.json").exists()
 
     second = mw.MainWindow()
     mw._show_main_window(second)
-    assert not second.isFullScreen()
+    assert not second.isMaximized()
 
 
 def test_about_dialog_builds_with_credits_and_version():
