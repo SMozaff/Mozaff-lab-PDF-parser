@@ -40,7 +40,7 @@ from openpyxl.utils import get_column_letter
 
 from .flags import check_measurement_contradiction
 from .asset import resolve_site
-from .mapping import OIL_SAMPLES_HEADERS, NEVER_FILLED, sample_records, resolve_asset_code
+from .mapping import OIL_SAMPLES_HEADERS, NEVER_FILLED, sample_records, choose_asset_code
 
 NS = "x"  # namespace prefix used throughout these worksheet parts
 
@@ -67,6 +67,23 @@ MEASUREMENTS_HEADERS = [
     "Lab ID", "PDF Serial Number", "PDF Starting Page", "Measurement", "Method",
     "Reported unit", "Reported value",
 ]
+
+
+def oil_headers(tracker: Path) -> list:
+    """The Oil samples header row actually in this file. Files made before the
+    "Producer" column (2026-12-26) are still accepted; anything else is refused."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(tracker, data_only=True, read_only=True)
+    try:
+        row = next(wb["Oil samples"].iter_rows(min_row=3, max_row=3, values_only=True))
+    finally:
+        wb.close()
+    found = [str(v) for v in row if v not in (None, "")]
+    old = [h for h in OIL_SAMPLES_HEADERS if h != "Producer"]
+    if found not in (OIL_SAMPLES_HEADERS, old):
+        raise ValueError(f"{Path(tracker).name}: 'Oil samples' columns do not match the known layout")
+    return found
 
 
 def backup(tracker: Path, backup_dir: Path) -> Path:
@@ -392,6 +409,8 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
     backup(tracker, Path(backups_dir))
 
     report = MergeReport()
+    headers = oil_headers(tracker)
+    report.skipped_columns = set(OIL_SAMPLES_HEADERS) - set(headers)
 
     with zipfile.ZipFile(tracker) as zf:
         oil_sheet, oil_table, _ = _SHEET_PARTS["Oil samples"]
@@ -412,8 +431,8 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
         meas_ref = re.search(r'ref="[A-Z]+(\d+):[A-Z]+(\d+)"', meas_table_xml)
         meas_last_row = int(meas_ref.group(2))
 
-        existing_rows = _read_sheet_rows(oil_xml, 4, oil_last_row, OIL_SAMPLES_HEADERS)
-        lab_id_col_idx = OIL_SAMPLES_HEADERS.index("Lab ID")
+        existing_rows = _read_sheet_rows(oil_xml, 4, oil_last_row, headers)
+        lab_id_col_idx = headers.index("Lab ID")
         existing_by_lab_id = {}
         for offset, row in enumerate(existing_rows):
             lid = row["Lab ID"]
@@ -438,14 +457,11 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
             asset_candidates = [
                 row["Asset code"] for row in existing_rows if row["Asset code"] and row["Site"] == records[0]["_site"]
             ] if records else []
-            asset_code, asset_flag = resolve_asset_code(case, asset_candidates)
-            if asset_code is None and asset_memory is not None:
-                # Sec. 10: replay the reviewer's own earlier explicit choice
-                # for this exact (site, Code text) pair. Never a guess --
-                # only used where resolve_asset_code itself found nothing.
+            remembered = None
+            if asset_memory is not None:
+                # Sec. 10: replay the reviewer's own earlier explicit choice.
                 remembered = asset_memory.asset_for(resolve_site(case.get("job_project") or ""), case.get("code") or "")
-                if remembered:
-                    asset_code, asset_flag = remembered, None
+            asset_code, asset_flag = choose_asset_code(case, asset_candidates, remembered)
 
             for rec in records:
                 lab_id = rec["_lab_id"]
@@ -490,7 +506,7 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
                 if lab_id in existing_by_lab_id:
                     row_num, existing = existing_by_lab_id[lab_id]
                     import_result = "Existing"
-                    for col_i, h in enumerate(OIL_SAMPLES_HEADERS):
+                    for col_i, h in enumerate(headers):
                         if h in NEVER_FILLED or h == "Record ID":
                             continue
                         parsed_v = rec.get(h, "")
@@ -514,15 +530,15 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
                     row_vals["Record ID"] = record_id
                     for h in NEVER_FILLED:
                         row_vals[h] = ""
-                    new_oil_rows_xml.append(_row_xml(next_oil_row, OIL_SAMPLES_HEADERS, row_vals))
-                    updated_cols = [i + 1 for i, h in enumerate(OIL_SAMPLES_HEADERS) if row_vals.get(h)]
+                    new_oil_rows_xml.append(_row_xml(next_oil_row, headers, row_vals))
+                    updated_cols = [i + 1 for i, h in enumerate(headers) if row_vals.get(h)]
                     existing_by_lab_id[lab_id] = (next_oil_row, row_vals)  # so a dup within this same batch fills, not re-inserts
                     next_oil_row += 1
                     report.new_rows += 1
                     if rec["_is_history"]:
                         report.history_new.append(lab_id)
 
-                for h in OIL_SAMPLES_HEADERS:
+                for h in headers:
                     if h in NEVER_FILLED:
                         continue
                     v = rec.get(h, "")
@@ -601,7 +617,7 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
             from openpyxl import load_workbook
             wbv = load_workbook(tmp_path, data_only=True, read_only=True)
             wsv = wbv["Oil samples"]
-            lab_id_col = OIL_SAMPLES_HEADERS.index("Lab ID") + 1
+            lab_id_col = headers.index("Lab ID") + 1
             new_row_count = sum(
                 1 for row in wsv.iter_rows(min_row=4, min_col=lab_id_col, max_col=lab_id_col, values_only=True)
                 if row[0] not in (None, "")

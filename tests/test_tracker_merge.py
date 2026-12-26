@@ -218,7 +218,7 @@ def test_history_sample_already_in_tracker_is_skipped_entirely(tmp_path):
 
     before_wb = load_workbook(tracker, data_only=True)
     ws = before_wb["Oil samples"]
-    lab_id_col = 10  # column J, 1-indexed
+    lab_id_col = [c.value for c in ws[3]].index("Lab ID") + 1
     before_row_num = None
     before_row_vals = None
     for r in range(4, ws.max_row + 1):

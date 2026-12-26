@@ -22,7 +22,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from .config import load_manifest
-from .mapping import OIL_SAMPLES_HEADERS, sample_records, resolve_asset_code
+from .mapping import OIL_SAMPLES_HEADERS, sample_records
 
 _CAT = {r["label"]: r for r in load_manifest()["measurement_catalog"]["rows"]}
 
@@ -64,7 +64,9 @@ def _existing_tracker_lab_ids(tracker_path):
 
     wb = load_workbook(tracker_path, data_only=True, read_only=True)
     ws = wb["Oil samples"]
-    col = OIL_SAMPLES_HEADERS.index("Lab ID") + 1
+    from .tracker import oil_headers
+
+    col = oil_headers(tracker_path).index("Lab ID") + 1
     ids = set()
     for row in ws.iter_rows(min_row=4, min_col=col, max_col=col, values_only=True):
         v = row[0]

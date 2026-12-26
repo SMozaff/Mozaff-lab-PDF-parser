@@ -2,7 +2,7 @@
 
 Shared by rawdata.py (always writes a fresh row per sample record) and tracker.py
 (uses the same row shape to fill/compare against the real tracker). Never writes
-to the tracker itself -- this module only builds plain dicts keyed by the 44
+to the tracker itself -- this module only builds plain dicts keyed by the 45
 "Oil samples" column headers (plus a few extra bookkeeping keys prefixed with
 "_").
 
@@ -10,8 +10,9 @@ One `case` (as returned by layout.parse_case / parser.parse_file) fans out into
 1-4 "sample records", per derived_fields.sample_records:
   - samples[0] (current): gets top-block, advice, observation, device status,
     and its own rating letters. Is history = False.
-  - samples[1:] (history, up to 3 more): only the sample-table fields for that
-    column and that column's own rating letters. Is history = True.
+  - samples[1:] (history, up to 3 more): the sample-table fields for that
+    column and that column's own rating letters, plus the machine's details
+    (Producer, Equipment description, Sampling system). Is history = True.
 
 Columns intentionally left blank for every PDF-derived row (blueprint Sec. 8):
 Service interval (h), Source actions, Latest retained per asset/system,
@@ -26,10 +27,10 @@ _STATUS_TEXT = MAN["ratings"]["tracker_status_text"]
 _MARK_ORDER = MAN["ratings"]["mark_order"]  # ['oil', 'wear', 'contamination']
 _CAT = {r["label"]: r for r in MAN["measurement_catalog"]["rows"]}
 
-# Oil samples header order, A-AR (44 columns). Source of truth: the real
+# Oil samples header order, A-AS (45 columns; "Producer" added 2026-12-26). Source of truth: the real
 # tracker's OilSampleRegister table, verified identical to blueprint Sec. 8.
 OIL_SAMPLES_HEADERS = [
-    "Record ID", "Lab status", "Site", "Asset code", "Sampling system",
+    "Record ID", "Lab status", "Site", "Asset code", "Producer", "Sampling system",
     "Sample date (Jalali)", "SMR at sample (h)", "Oil hours at sample (h)",
     "Service interval (h)", "Lab ID", "Oil grade", "Oil brand",
     "Fe (ppm)", "Cr (ppm)", "Pb (ppm)", "Cu (ppm)", "Sn (ppm)", "Al (ppm)",
@@ -121,6 +122,31 @@ def resolve_asset_code(case, tracker_candidates):
     return resolve_asset(unit, priority, tracker_candidates)
 
 
+def choose_asset_code(case, tracker_candidates, remembered=None):
+    """Asset code for a case: (code_or_empty, flag_or_None).
+
+    1. The exact PDF Code, if the file already holds it.
+    2. A matching short code from the file (e.g. "02-375").
+    3. The reviewer's remembered choice.
+    4. A machine new to the file gets the full PDF Code (user decision 2026-12-26).
+    Ambiguous matches stay blank and flagged.
+    """
+    code = (case.get("code") or "").strip()
+    if code and code in tracker_candidates:
+        return code, None
+    # Full PDF codes of OTHER machines must not take part in token matching.
+    prefix = code.split("-")[0] + "-" if "-" in code else None
+    short = [c for c in tracker_candidates if not (prefix and c.startswith(prefix))]
+    asset, flag = resolve_asset_code(case, short)
+    if asset:
+        return asset, None
+    if remembered:
+        return remembered, None
+    if flag == "ASSET_AMBIGUOUS" or not code:
+        return "", flag
+    return code, None
+
+
 def sample_records(case, *, serial, archive_path):
     """Fan a parsed case out into one dict per sample column (1-4), each keyed
     by the Oil-samples headers plus bookkeeping keys:
@@ -160,12 +186,16 @@ def sample_records(case, *, serial, archive_path):
         # writer to use; never written into the tracker row itself.
         rec["_ratings"] = rating_letters
 
+        # Same machine for every sample in the case (user decision 2026-12-26);
+        # hours stay each sample's own.
+        rec["Producer"] = case.get("device_producer") or ""
+        rec["Sampling system"] = case.get("sample_port") or ""
+        rec["Equipment description"] = _equipment_description(case)
+
         if not is_history:
-            rec["Sampling system"] = case.get("sample_port") or ""
             rec["Oil grade"] = case.get("oil_type") or ""
             brand, _in_lookup = _oil_brand(case, site)
             rec["Oil brand"] = brand
-            rec["Equipment description"] = _equipment_description(case)
             rec["Lab recommendation"] = case.get("advice") or ""
             # "Fuel contamination" (col AI) is filled only if a fuel measurement
             # label appears in meas (blueprint Sec. 8); it is NOT the printed
