@@ -362,3 +362,21 @@ def test_flag_guide_search_and_help_menu_shortcut():
     actions = [a for m in win.menuBar().actions() for a in m.menu().actions()]
     guide = next(a for a in actions if a.text() == "Flag guide")
     assert guide.shortcut().toString() == "F1"
+
+
+def test_windows_icon_is_complete():
+    """A cut-off .ico once reached main: every listed image must be fully present."""
+    import struct
+
+    from oilapp.config import ROOT
+
+    data = (ROOT / "assets" / "icon.ico").read_bytes()
+    reserved, kind, count = struct.unpack("<HHH", data[:6])
+    assert (reserved, kind) == (0, 1)
+    sizes = set()
+    for i in range(count):
+        width, _, _, _, _, _, size, offset = struct.unpack("<BBBBHHII", data[6 + 16 * i:22 + 16 * i])
+        blob = data[offset:offset + size]
+        assert len(blob) == size and blob.startswith(b"\x89PNG") and blob[-8:-4] == b"IEND"
+        sizes.add(width or 256)
+    assert {16, 32, 48, 256} <= sizes
