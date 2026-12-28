@@ -271,7 +271,10 @@ class ReviewTab(QWidget):
             top.addWidget(w)
         top.addStretch(1)
         tools = QHBoxLayout()
-        for w in (select_all, select_none, asset_btn, edit_btn, text_btn):
+        guide_btn = QPushButton("Flag guide (F1)")
+        guide_btn.setProperty("secondary", True)
+        guide_btn.clicked.connect(lambda: FlagGuideDialog(self.window()).exec())
+        for w in (select_all, select_none, asset_btn, edit_btn, text_btn, guide_btn):
             tools.addWidget(w)
         tools.addStretch(1)
 
@@ -595,6 +598,7 @@ class MainWindow(QMainWindow):
         about_action = QAction(f"About {APP_NAME}", self)
         about_action.triggered.connect(self.show_about)
         guide_action = QAction("Flag guide", self)
+        guide_action.setShortcut("F1")
         guide_action.triggered.connect(lambda: FlagGuideDialog(self).exec())
         help_menu.addAction(guide_action)
         help_menu.addAction(about_action)

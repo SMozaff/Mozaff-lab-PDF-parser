@@ -115,6 +115,27 @@ def explain_file(action: str, detail: str) -> str:
     return f"Processing failed ({detail}). Check whether the file is damaged."
 
 
+def search_markdown(query: str) -> str:
+    """The guide, narrowed to entries containing every word of the query.
+    Underscores and spaces are interchangeable, so "date order" finds DATE_ORDER."""
+    def plain(text):
+        return text.lower().replace("_", " ")
+
+    words = plain(query).split()
+    if not words:
+        return as_markdown()
+    lines = []
+    for title, rows in GROUPS + [("File results (Organize step)", [(n, t, "") for n, t in FILE_OUTCOMES])]:
+        hits = [r for r in rows if all(w in plain(" ".join((title,) + r)) for w in words)]
+        if hits:
+            lines += [f"## {title}", ""]
+            for name, meaning, action in hits:
+                lines += [f"### {name}", "", meaning, ""]
+                if action:
+                    lines += [f"**What to do:** {action}", ""]
+    return "\n".join(lines) or "Nothing matches. Try one word, such as **date** or **duplicate**."
+
+
 def as_markdown() -> str:
     lines = ["# Flag guide", "",
              "A flag belongs to the whole report, so the current sample and its older samples show the same "
