@@ -187,7 +187,8 @@ def test_review_item_override_is_actually_applied_on_merge(tmp_path):
 
     tracker_copy = tmp_path / "tracker_copy.xlsx"
     shutil.copy(TRACKER, tracker_copy)
-    merge_items(items, cases, tracker_copy, tmp_path / "Backups")
+    # Already-in-tracker rows count as duplicates, so exclusion must be off.
+    merge_items(items, cases, tracker_copy, tmp_path / "Backups", exclude_duplicates=False)
 
     from openpyxl import load_workbook
 

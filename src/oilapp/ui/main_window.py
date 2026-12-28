@@ -222,6 +222,9 @@ class ReviewTab(QWidget):
         select_all.clicked.connect(lambda: self.set_all_shown(True))
         select_none = QPushButton("Select none")
         select_none.clicked.connect(lambda: self.set_all_shown(False))
+        self.exclude_dups = QCheckBox("Exclude all duplicates")
+        self.exclude_dups.setChecked(True)
+        self.exclude_dups.toggled.connect(self.toggle_duplicates)
         asset_btn = QPushButton("Save asset choice...")
         asset_btn.clicked.connect(self.save_asset_choice)
         edit_btn = QPushButton("Edit field...")
@@ -240,7 +243,8 @@ class ReviewTab(QWidget):
         tracker_row.addWidget(self.schema_source_btn)
 
         top = QHBoxLayout()
-        for w in (build, self.filter, select_all, select_none, asset_btn, edit_btn, text_btn):
+        for w in (build, self.filter, self.exclude_dups, select_all, select_none, asset_btn, edit_btn,
+                  text_btn):
             top.addWidget(w)
 
         self.table = QTableWidget(0, len(COLUMNS))
@@ -365,7 +369,9 @@ class ReviewTab(QWidget):
         except Exception as exc:  # noqa: BLE001
             self.result.append(f"STOPPED: {exc}\n{traceback.format_exc(limit=2)}")
             return
-        self.result.append(f"Built review: {len(self.items)} sample rows from {len(self.cases)} cases.")
+        duplicates = sum(it.is_duplicate for it in self.items)
+        self.result.append(f"Built review: {len(self.items)} sample rows from {len(self.cases)} cases, "
+                           f"{duplicates} duplicate(s) flagged.")
         self.refresh_table()
 
     def _shown(self):
@@ -387,6 +393,8 @@ class ReviewTab(QWidget):
             use = QTableWidgetItem()
             use.setFlags(use.flags() | Qt.ItemIsUserCheckable)
             use.setCheckState(Qt.Checked if it.selected else Qt.Unchecked)
+            if it.is_duplicate and self.exclude_dups.isChecked():
+                use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
             self.table.setItem(r, 0, use)
             kind = "history" if it.is_history else "current"
             overrides_text = ", ".join(f"{k}={v}" for k, v in it.overrides.items())
@@ -396,9 +404,17 @@ class ReviewTab(QWidget):
                 self.table.setItem(r, c, QTableWidgetItem(str(text)))
         self.table.resizeColumnsToContents()
 
+    def toggle_duplicates(self, exclude: bool):
+        self._sync_checks()
+        if exclude:
+            for it in self.items:
+                if it.is_duplicate:
+                    it.selected = False
+        self.refresh_table()
+
     def set_all_shown(self, value: bool):
         for it in getattr(self, "_row_items", []):
-            it.selected = value
+            it.selected = value and not (it.is_duplicate and self.exclude_dups.isChecked())
         self.refresh_table()
 
     def _sync_checks(self):
@@ -498,8 +514,10 @@ class ReviewTab(QWidget):
 
         items, cases, memory = self.items, self.cases, self.memory
         backups = self.root() / "Backups"
+        exclude = self.exclude_dups.isChecked()
         ProgressDialog("Parse and merge", self, getattr(self.window(), "matrix_state", None)).run(
-            lambda emit: merge_items(items, cases, tracker, backups, memory=memory, progress=emit),
+            lambda emit: merge_items(items, cases, tracker, backups, memory=memory, progress=emit,
+                                     exclude_duplicates=exclude),
             self._merge_done,
             lambda msg: self.result.append(f"MERGE STOPPED: {msg}"),
         )
