@@ -90,10 +90,10 @@ class MatrixWidget(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), WHITE)
 
-        gap = 4
+        gap = 2
         bw = (self.width() - gap * (BIG_COLS + 1)) / BIG_COLS
         bh = (self.height() - gap * (BIG_ROWS + 1)) / BIG_ROWS
-        pad, tgap = 3, 1.5
+        pad, tgap = 1, 1.0
         ts = min((bw - 2 * pad - tgap * (TINY_COLS - 1)) / TINY_COLS,
                  (bh - 2 * pad - tgap * (TINY_ROWS - 1)) / TINY_ROWS)
         ts = max(ts, 1.0)

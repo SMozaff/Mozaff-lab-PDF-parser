@@ -42,6 +42,8 @@ class ProgressDialog(QDialog):
         self.setModal(True)
         self.resize(640, 520)
         self._running = False
+        self._problems = []
+        self.setSizeGripEnabled(True)
         self._counts = {"total": 0, "completed": 0, "successful": 0, "skipped": 0, "corrupted": 0}
 
         lay = QVBoxLayout(self)
@@ -95,7 +97,10 @@ class ProgressDialog(QDialog):
 
     def _ok(self, result):
         self._finish("Finished.")
-        self._on_done(result)
+        extra = self._on_done(result)
+        if isinstance(extra, list):
+            for line in extra:
+                self.log.appendPlainText(line)
 
     def _bad(self, message: str):
         self._finish(f"Stopped: {message}")
@@ -108,6 +113,11 @@ class ProgressDialog(QDialog):
             self.matrix_state.advance_to(100)
             self.matrix_state.completing = True
         self.close_btn.setEnabled(True)
+        if self._problems:
+            self.log.appendPlainText(f"\n--- {len(self._problems)} file(s) not processed, and why ---")
+            for event in self._problems:
+                self.log.appendPlainText(f"* {event.item or event.message} [{event.outcome}]: "
+                                         f"{event.reason or event.message}")
 
     # --- events from the worker -----------------------------------------
     def handle(self, event):
@@ -116,6 +126,8 @@ class ProgressDialog(QDialog):
             self._counts["total"] = event.total
             self.matrix_state.advance_to(100 * event.index / event.total if event.index else 0)
             self.matrix.update()
+        if event.outcome in SKIPPED | CORRUPTED:
+            self._problems.append(event)
         if event.outcome:
             self._counts["completed"] += 1
             if event.outcome in SUCCESS:

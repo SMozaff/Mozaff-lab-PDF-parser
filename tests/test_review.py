@@ -65,15 +65,17 @@ def test_pipeline_selection_defaults_and_merge_leaves_committed_tracker_untouche
     items = build_items(cases, tracker_path=TRACKER, memory=Memory(root))
     assert items
     for it in items:
-        if it.is_history or it.already_in_tracker:
+        if it.is_history or it.is_duplicate:
             assert not it.selected, f"{it.lab_id} must not be pre-selected"
         else:
             assert it.selected
 
     # The example PDFs' current samples are already in the tracker (it is the answer
-    # key), so nothing is pre-selected. The reviewer's choices are simulated here:
+    # key); they are pre-selected so blanks get filled. Start from nothing ticked. The reviewer's choices are simulated here:
     # one history sample not in the tracker (must become a new row) and one current
     # sample already in the tracker (fill-empty path only).
+    for it in items:
+        it.selected = False
     new_history = next(it for it in items if it.is_history and not it.already_in_tracker)
     in_tracker_current = next(it for it in items if not it.is_history and it.already_in_tracker)
     new_history.selected = True

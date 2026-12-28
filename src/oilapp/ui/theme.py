@@ -83,15 +83,34 @@ QCheckBox::indicator {{
 }}
 QCheckBox::indicator:checked {{ background: {PRIMARY}; border: 1.5px solid {PRIMARY}; }}
 
-QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 12px; background: {SURFACE}; }}
+/* Section tabs: folder-style, the selected one joins its page. */
+QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 0 10px 10px 10px; top: -1px;
+    background: {BACKGROUND}; }}
 QTabBar::tab {{
-    background: transparent;
+    background: #E3ECFA;
     color: {TEXT_SECONDARY};
-    padding: 9px 18px;
-    border: none;
-    font-weight: 500;
+    border: 1px solid {BORDER};
+    border-bottom: none;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+    padding: 11px 28px;
+    margin-right: 4px;
+    margin-top: 5px;
+    min-width: 160px;
+    font-weight: 600;
 }}
-QTabBar::tab:selected {{ color: {PRIMARY}; border-bottom: 2px solid {PRIMARY}; }}
+QTabBar::tab:hover:!selected {{ background: #D5E5FB; }}
+QTabBar::tab:selected {{
+    background: {BACKGROUND};
+    color: {PRIMARY};
+    border-top: 3px solid {PRIMARY};
+    margin-top: 0;
+}}
+
+QToolButton#fold {{ background: #EAF3FF; border: 1px solid {BORDER}; border-radius: 8px;
+    padding: 6px 10px; font-weight: 600; text-align: left; }}
+QSplitter::handle:vertical {{ height: 7px; }}
+QSplitter::handle:horizontal {{ width: 7px; }}
 
 QTableWidget {{
     background: {SURFACE};
@@ -120,7 +139,7 @@ QProgressBar {{
 }}
 QProgressBar::chunk {{ background: {PRIMARY}; border-radius: 6px; }}
 
-QSplitter::handle {{ background: {BACKGROUND}; }}
+QSplitter::handle {{ background: {BORDER}; }}
 QScrollArea {{ background: {SURFACE}; border: none; }}
 QToolTip {{ background: {TEXT_PRIMARY}; color: {SURFACE}; border: none; padding: 6px; }}
 """

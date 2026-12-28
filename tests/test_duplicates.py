@@ -1,5 +1,6 @@
 """Duplicates are flagged, excluded, and never produce contradictions."""
-import shutil
+import re
+import zipfile
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -30,6 +31,22 @@ def _lab_ids(out):
     ws = load_workbook(out)["Oil samples"]
     col = [c.value for c in ws[3]].index("Lab ID")
     return [r[col] for r in ws.iter_rows(min_row=4, values_only=True) if r[col]]
+
+
+def _blank_cell(out, ref):
+    """Empty one cell in the raw XML (openpyxl would rewrite the whole workbook)."""
+    part = "xl/worksheets/sheet2.xml"
+    tmp = out.with_suffix(".tmp")
+    with zipfile.ZipFile(out) as zi, zipfile.ZipFile(tmp, "w") as zo:
+        for info in zi.infolist():
+            data = zi.read(info.filename)
+            if info.filename == part:
+                data, n = re.subn(rf'<x:c r="{ref}"[^>]*?(?<!/)>.*?</x:c>', f'<x:c r="{ref}" />',
+                                  data.decode("utf-8"), count=1)
+                assert n == 1
+                data = data.encode("utf-8")
+            zo.writestr(info, data)
+    tmp.replace(out)
 
 
 def _clean(reports):
@@ -66,11 +83,32 @@ def test_ticking_everything_with_exclusion_off_still_cannot_contradict(tmp_path)
     assert sum(rep.import_log_rows for _, _, rep in reports) == len(ids)
 
 
-def test_exclusion_blocks_rows_already_in_the_output(tmp_path):
+def test_rows_already_in_the_output_are_ticked_and_get_blanks_filled(tmp_path):
     root, out, cases, items = _setup(tmp_path)
     merge_items(items, cases, out, root / "Backups")
+    before = _lab_ids(out)
+    wb = load_workbook(out)  # test fixture only: blank one cell
+    ws = wb["Oil samples"]
+    col = [c.value for c in ws[3]].index("Producer") + 1
+    wanted = ws.cell(row=4, column=col).value
+    assert wanted
+    assert ws.title == "Oil samples"
+    _blank_cell(out, "E4")
+    assert load_workbook(out)["Oil samples"].cell(row=4, column=col).value is None
     again = build_items(cases, tracker_path=out)
-    assert all(i.is_duplicate and "ALREADY_IN_TRACKER" in i.flags for i in again)
-    for it in again:
-        it.selected = True
-    assert merge_items(again, cases, out, root / "Backups") == []
+    ticked = [i for i in again if i.selected]
+    assert len(ticked) == 3 and all("ALREADY_IN_TRACKER" in i.flags and not i.is_duplicate for i in ticked)
+    reports = merge_items(again, cases, out, root / "Backups")
+    assert _lab_ids(out) == before and _clean(reports)
+    assert load_workbook(out)["Oil samples"].cell(row=4, column=col).value == wanted
+    assert sum(rep.new_rows for _, _, rep in reports) == 0
+
+
+def test_every_flag_name_is_explained():
+    from oilapp import flag_guide
+    from oilapp.flags import FLAGS
+
+    for flag in set(FLAGS) - {"UNKNOWN_PAGE", "CHART_TITLES_NOT_FOUND", "RATING_SHAPE_MISMATCH"}:
+        assert not flag_guide.describe(flag).endswith("No explanation available."), flag
+    guide = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8").strip()
+    assert guide == flag_guide.as_markdown().strip()

@@ -215,7 +215,8 @@ def mark_duplicates(items, cases) -> None:
     - DUPLICATE_ID_IN_BATCH: the same Lab ID appears more than once here. One
       copy stays the original: a current sample before an older-sample copy,
       then the earliest file.
-    - ALREADY_IN_TRACKER: the output file already holds the Lab ID.
+    - ALREADY_IN_TRACKER: the output file already holds the Lab ID. Not treated
+      as a duplicate: the row stays usable so its blank cells get filled.
     """
     def indexed(it):
         return not it.is_history and bool(cases[it.case_index].get("_index_duplicate"))
@@ -229,20 +230,20 @@ def mark_duplicates(items, cases) -> None:
             reasons.append("DUPLICATE_FILE_IN_INDEX")
         if it.lab_id and original[it.lab_id] is not it:
             reasons.append("DUPLICATE_ID_IN_BATCH")
-        if it.already_in_tracker:
-            reasons.append("ALREADY_IN_TRACKER")
         if reasons:
             it.is_duplicate = True
             it.selected = False
-            it.flags = it.flags + reasons
+        if it.already_in_tracker:
+            reasons.append("ALREADY_IN_TRACKER")
+        it.flags = it.flags + reasons
 
 
 def build_items(cases, tracker_path=None, memory: Memory = None):
     """One item per sample record (current and older samples), in case order.
 
-    Default selection (Sec. 6): current samples not already in the tracker are
-    selected. History samples are never pre-selected. Already-in-tracker items
-    are never selected.
+    Default selection: current samples are selected, including ones already in
+    the tracker so their blank cells get filled (user decision 2026-12-28).
+    History samples and duplicates are not pre-selected.
     """
     known = _existing_tracker_lab_ids(tracker_path) if tracker_path else set()
     items = []
@@ -260,7 +261,7 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
                 is_history=is_history,
                 already_in_tracker=already,
                 flags=flags,
-                selected=(not is_history) and (not already),
+                selected=not is_history,  # current samples: new rows, or fill blanks
                 site=site,
                 code=code,
                 asset_suggestion=(memory.asset_for(site, code) or "") if memory else "",

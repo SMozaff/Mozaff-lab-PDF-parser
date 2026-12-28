@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 from collections import Counter
+from .flag_guide import explain_file
 from .progress import Event, noop
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -153,7 +154,8 @@ def organize(root: Path, now=None, progress=None) -> list:
         results.append(fr)
         level = {"moved": "ok", "duplicate": "warn", "held": "warn"}.get(fr.action, "error")
         emit(Event("organize", f"{fr.action}: {fr.name} - {fr.detail}".rstrip(" -"),
-                   index=i, total=total, level=level, outcome=fr.action))
+                   index=i, total=total, level=level, outcome=fr.action, item=fr.name,
+                   reason="" if fr.action == "moved" else explain_file(fr.action, fr.detail)))
 
     for i, src in enumerate(pdfs, 1):
         emit(Event("organize", f"Checking {src.name}", index=i, total=total))
