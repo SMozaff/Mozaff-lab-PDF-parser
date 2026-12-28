@@ -187,7 +187,8 @@ def test_review_item_override_is_actually_applied_on_merge(tmp_path):
 
     tracker_copy = tmp_path / "tracker_copy.xlsx"
     shutil.copy(TRACKER, tracker_copy)
-    merge_items(items, cases, tracker_copy, tmp_path / "Backups")
+    # Already-in-tracker rows count as duplicates, so exclusion must be off.
+    merge_items(items, cases, tracker_copy, tmp_path / "Backups", exclude_duplicates=False)
 
     from openpyxl import load_workbook
 
@@ -337,3 +338,27 @@ def test_splash_window_cannot_close_until_ready_and_min_time():
     ev = QCloseEvent()
     splash.closeEvent(ev)
     assert ev.isAccepted()
+
+
+def test_flag_guide_search_and_help_menu_shortcut():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    import oilapp.ui.main_window as mw
+    from oilapp.ui.widgets import FlagGuideDialog
+
+    QApplication.instance() or QApplication([])
+    dlg = FlagGuideDialog()
+    dlg.search.setText("date order")
+    text = dlg.view.toPlainText()
+    assert "DATE_ORDER" in text and "SITE_UNKNOWN" not in text
+    dlg.search.setText("zzzz")
+    assert "Nothing matches" in dlg.view.toPlainText()
+    dlg.search.setText("")
+    assert "SITE_UNKNOWN" in dlg.view.toPlainText()
+
+    win = mw.MainWindow()
+    actions = [a for m in win.menuBar().actions() for a in m.menu().actions()]
+    guide = next(a for a in actions if a.text() == "Flag guide")
+    assert guide.shortcut().toString() == "F1"

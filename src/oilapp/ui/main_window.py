@@ -42,6 +42,8 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from oilapp.flag_guide import describe, explain_file
+from oilapp.ui.widgets import FlagGuideDialog, Foldable, ScaledImage
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
@@ -75,14 +77,28 @@ def _app_root() -> Path:
     return Path.cwd()
 
 
-def _step_label(number: str, title: str, body: str) -> QLabel:
-    """A numbered step header + one-paragraph explanation, used at the top of
-    every tab so the pipeline reads as a guided walkthrough rather than a
-    bare row of buttons."""
-    lbl = QLabel(f"<b>Step {number}: {title}</b><br>{body}")
-    lbl.setWordWrap(True)
-    lbl.setTextFormat(Qt.RichText)
-    return lbl
+def _step_label(number: str, title: str, body: str) -> Foldable:
+    """A foldable step explanation shown at the top of a tab."""
+    return Foldable(f"Step {number}: {title}", body)
+
+
+def merge_summary(reports, items, exclude_duplicates) -> list:
+    """Plain-language account of what was not written, and why."""
+    lines = []
+    for serial, _, rep in reports:
+        for lab_id, column, existing, parsed in rep.contradictions:
+            lines.append(f"* {serial} Lab ID {lab_id}, {column}: kept the file's {existing!r}; PDF says {parsed!r}.")
+        for lab_id, flags in rep.flags.items():
+            for flag in sorted(set(flags)):
+                if flag.startswith("ASSET_"):
+                    lines.append(f"* {serial} Lab ID {lab_id}: {describe(flag).splitlines()[0]}")
+    duplicates = sum(1 for it in items if it.is_duplicate and (exclude_duplicates or not it.selected))
+    unticked = sum(1 for it in items if not it.is_duplicate and not it.selected and not it.is_history)
+    if duplicates:
+        lines.append(f"* {duplicates} duplicate row(s) not used.")
+    if unticked:
+        lines.append(f"* {unticked} current sample(s) not ticked.")
+    return ["--- Notes on this merge ---"] + lines if lines else []
 
 
 class OrganizeTab(QWidget):
@@ -169,6 +185,13 @@ class OrganizeTab(QWidget):
             lambda msg: self.log.append(f"STOPPED: {msg}"),
         )
 
+    def _log_problems(self, results):
+        problems = [r for r in results if r.action != "moved"]
+        if problems:
+            self.log.append(f"\n--- {len(problems)} file(s) not processed, and why ---")
+            for r in problems:
+                self.log.append(f"* {r.name} [{r.action}]: {explain_file(r.action, r.detail)}")
+
     def _organize_done(self, results):
         if not results:
             self.log.append("Inbox is empty. Add some PDF files above, then click Organize Inbox again.")
@@ -176,6 +199,7 @@ class OrganizeTab(QWidget):
             extra = f" {r.serial} -> {r.archive_path}" if r.serial else ""
             flags = f" flags: {', '.join(r.flags)}" if r.flags else ""
             self.log.append(f"[{r.action}] {r.name}: {r.detail}{extra}{flags}")
+        self._log_problems(results)
 
 
 class ReviewTab(QWidget):
@@ -222,6 +246,9 @@ class ReviewTab(QWidget):
         select_all.clicked.connect(lambda: self.set_all_shown(True))
         select_none = QPushButton("Select none")
         select_none.clicked.connect(lambda: self.set_all_shown(False))
+        self.exclude_dups = QCheckBox("Exclude all duplicates")
+        self.exclude_dups.setChecked(True)
+        self.exclude_dups.toggled.connect(self.toggle_duplicates)
         asset_btn = QPushButton("Save asset choice...")
         asset_btn.clicked.connect(self.save_asset_choice)
         edit_btn = QPushButton("Edit field...")
@@ -240,15 +267,22 @@ class ReviewTab(QWidget):
         tracker_row.addWidget(self.schema_source_btn)
 
         top = QHBoxLayout()
-        for w in (build, self.filter, select_all, select_none, asset_btn, edit_btn, text_btn):
+        for w in (build, self.filter, self.exclude_dups):
             top.addWidget(w)
+        top.addStretch(1)
+        tools = QHBoxLayout()
+        guide_btn = QPushButton("Flag guide (F1)")
+        guide_btn.setProperty("secondary", True)
+        guide_btn.clicked.connect(lambda: FlagGuideDialog(self.window()).exec())
+        for w in (select_all, select_none, asset_btn, edit_btn, text_btn, guide_btn):
+            tools.addWidget(w)
+        tools.addStretch(1)
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.itemSelectionChanged.connect(self.show_preview)
 
-        self.preview = QLabel("Select a row to preview its PDF page.")
-        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview = ScaledImage("Select a row to preview its PDF page.", fit_width=True)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.preview)
@@ -259,7 +293,6 @@ class ReviewTab(QWidget):
         split.setSizes([600, 400])
 
         self.result = QTextEdit(readOnly=True)
-        self.result.setMaximumHeight(140)
 
         lay = QVBoxLayout(self)
         lay.addWidget(_step_label(
@@ -286,9 +319,19 @@ class ReviewTab(QWidget):
             "silently changed."))
         lay.addLayout(tracker_row)
         lay.addLayout(top)
-        lay.addWidget(split)
-        lay.addWidget(merge_btn)
-        lay.addWidget(self.result)
+        lay.addLayout(tools)
+        lower = QWidget()
+        lower_lay = QVBoxLayout(lower)
+        lower_lay.setContentsMargins(0, 0, 0, 0)
+        lower_lay.addWidget(merge_btn)
+        lower_lay.addWidget(self.result)
+        rows = QSplitter(Qt.Vertical)  # drag to resize the table against the log
+        rows.addWidget(split)
+        rows.addWidget(lower)
+        rows.setSizes([420, 160])
+        rows.setChildrenCollapsible(False)
+        split.setMinimumHeight(220)
+        lay.addWidget(rows, 1)
 
         self._load_remembered_tracker()
 
@@ -365,7 +408,9 @@ class ReviewTab(QWidget):
         except Exception as exc:  # noqa: BLE001
             self.result.append(f"STOPPED: {exc}\n{traceback.format_exc(limit=2)}")
             return
-        self.result.append(f"Built review: {len(self.items)} sample rows from {len(self.cases)} cases.")
+        duplicates = sum(it.is_duplicate for it in self.items)
+        self.result.append(f"Built review: {len(self.items)} sample rows from {len(self.cases)} cases, "
+                           f"{duplicates} duplicate(s) flagged.")
         self.refresh_table()
 
     def _shown(self):
@@ -387,18 +432,31 @@ class ReviewTab(QWidget):
             use = QTableWidgetItem()
             use.setFlags(use.flags() | Qt.ItemIsUserCheckable)
             use.setCheckState(Qt.Checked if it.selected else Qt.Unchecked)
+            if it.is_duplicate and self.exclude_dups.isChecked():
+                use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
             self.table.setItem(r, 0, use)
             kind = "history" if it.is_history else "current"
             overrides_text = ", ".join(f"{k}={v}" for k, v in it.overrides.items())
             cells = [it.lab_id, kind, "yes" if it.already_in_tracker else "no",
                      ", ".join(it.flags), it.asset_suggestion, overrides_text]
             for c, text in enumerate(cells, start=1):
-                self.table.setItem(r, c, QTableWidgetItem(str(text)))
+                cell = QTableWidgetItem(str(text))
+                if c == 4 and it.flags:
+                    cell.setToolTip("\n\n".join(describe(f) for f in it.flags))
+                self.table.setItem(r, c, cell)
         self.table.resizeColumnsToContents()
+
+    def toggle_duplicates(self, exclude: bool):
+        self._sync_checks()
+        if exclude:
+            for it in self.items:
+                if it.is_duplicate:
+                    it.selected = False
+        self.refresh_table()
 
     def set_all_shown(self, value: bool):
         for it in getattr(self, "_row_items", []):
-            it.selected = value
+            it.selected = value and not (it.is_duplicate and self.exclude_dups.isChecked())
         self.refresh_table()
 
     def _sync_checks(self):
@@ -417,7 +475,7 @@ class ReviewTab(QWidget):
             return
         pix = QPixmap()
         pix.loadFromData(png, "PNG")
-        self.preview.setPixmap(pix)
+        self.preview.set_image(pix)
 
     def save_asset_choice(self):
         rows = self.table.selectionModel().selectedRows()
@@ -498,13 +556,15 @@ class ReviewTab(QWidget):
 
         items, cases, memory = self.items, self.cases, self.memory
         backups = self.root() / "Backups"
+        exclude = self.exclude_dups.isChecked()
         ProgressDialog("Parse and merge", self, getattr(self.window(), "matrix_state", None)).run(
-            lambda emit: merge_items(items, cases, tracker, backups, memory=memory, progress=emit),
-            self._merge_done,
+            lambda emit: merge_items(items, cases, tracker, backups, memory=memory, progress=emit,
+                                     exclude_duplicates=exclude),
+            lambda reports: self._merge_done(reports, items, exclude),
             lambda msg: self.result.append(f"MERGE STOPPED: {msg}"),
         )
 
-    def _merge_done(self, reports):
+    def _merge_done(self, reports, items=(), exclude=True):
         for serial, archive_path, rep in reports:
             self.result.append(
                 f"{serial} ({archive_path}): new rows {rep.new_rows}, filled cells {rep.filled_cells}, "
@@ -512,6 +572,18 @@ class ReviewTab(QWidget):
                 f"history new {len(rep.history_new)}")
         if not reports:
             self.result.append("Nothing selected to merge.")
+        summary = merge_summary(reports, items, exclude)
+        for line in summary:
+            self.result.append(line)
+        return summary  # also shown at the end of the progress window
+
+
+def _scrollable(page: QWidget) -> QScrollArea:
+    """Lets a tab scroll instead of squashing its contents on a small window."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setWidget(page)
+    return area
 
 
 class MainWindow(QMainWindow):
@@ -525,6 +597,10 @@ class MainWindow(QMainWindow):
         help_menu = self.menuBar().addMenu("Help")
         about_action = QAction(f"About {APP_NAME}", self)
         about_action.triggered.connect(self.show_about)
+        guide_action = QAction("Flag guide", self)
+        guide_action.setShortcut("F1")
+        guide_action.triggered.connect(lambda: FlagGuideDialog(self).exec())
+        help_menu.addAction(guide_action)
         help_menu.addAction(about_action)
         self.root_edit = QLineEdit(str(_app_root()))
         self.root_edit.setReadOnly(True)
@@ -534,22 +610,25 @@ class MainWindow(QMainWindow):
         head.addWidget(QLabel("Working folder:"))
         head.addWidget(self.root_edit)
         head.addWidget(pick)
-        intro = QLabel(
+        intro = Foldable(
+            "How this app works",
             "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
             "Archive, then <b>2-4. Review</b> checks and merges them into "
             "the tracker. The working folder is where Inbox/Archive/config "
             "live \u2014 it defaults to the folder this app is in."
         )
-        intro.setWordWrap(True)
         tabs = QTabWidget()
+        tabs.setObjectName("sections")
+        tabs.tabBar().setExpanding(False)
+        tabs.tabBar().setCursor(Qt.PointingHandCursor)
         self.review = ReviewTab(self.root_edit)
-        tabs.addTab(OrganizeTab(self.root_edit), "1. Organize")
-        tabs.addTab(self.review, "2-4. Review && Merge")
+        tabs.addTab(_scrollable(OrganizeTab(self.root_edit)), "1. Organize")
+        tabs.addTab(_scrollable(self.review), "2-4. Review && Merge")
         central = QWidget()
         lay = QVBoxLayout(central)
         lay.addWidget(intro)
         lay.addLayout(head)
-        lay.addWidget(tabs)
+        lay.addWidget(tabs, 1)
         self.setCentralWidget(central)
         self.resize(1200, 750)
 
@@ -583,15 +662,14 @@ class SplashWindow(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
-        img = QLabel()
-        img.setPixmap(pixmap)
-        img.setAlignment(Qt.AlignCenter)
-        lay.addWidget(img)
+        img = ScaledImage()
+        img.set_image(pixmap)
+        lay.addWidget(img, 1)
         self.status = QLabel("Loading...")
         self.status.setAlignment(Qt.AlignCenter)
         self.status.setStyleSheet("color:#0B1F44; padding:6px;")
         lay.addWidget(self.status)
-        self.setFixedSize(self.sizeHint())
+        self.resize(pixmap.width(), pixmap.height() + 40)
         QTimer.singleShot(min_ms, self._mark_min_done)
 
     def mark_ready(self):

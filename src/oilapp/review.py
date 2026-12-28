@@ -169,6 +169,7 @@ def build_cases(root: Path, progress=None):
             c["_archive_path"] = archive_rel
             c["_source_file"] = r[col["Original file name"]]
             c["_flags"] = list(flags.get(c["lab_id"], []))
+            c["_index_duplicate"] = "DUPLICATE_LAB_ID_IN_BATCH" in str(r[col["Status"]])
             cases_out.append(c)
     return cases_out
 
@@ -203,14 +204,46 @@ class ReviewItem:
     page: int = 1  # starting page of the case inside its archived PDF (1-based)
     archive_path: str = ""
     overrides: dict = field(default_factory=dict)
+    is_duplicate: bool = False
+
+
+def mark_duplicates(items, cases) -> None:
+    """Flag every repeat, checking both the file index and the Lab IDs.
+
+    - DUPLICATE_FILE_IN_INDEX: Index.xlsx marked this file's current sample as
+      a Lab ID that an earlier file already holds.
+    - DUPLICATE_ID_IN_BATCH: the same Lab ID appears more than once here. One
+      copy stays the original: a current sample before an older-sample copy,
+      then the earliest file.
+    - ALREADY_IN_TRACKER: the output file already holds the Lab ID. Not treated
+      as a duplicate: the row stays usable so its blank cells get filled.
+    """
+    def indexed(it):
+        return not it.is_history and bool(cases[it.case_index].get("_index_duplicate"))
+
+    original = {}
+    for it in sorted(items, key=lambda i: (indexed(i), i.is_history)):
+        original.setdefault(it.lab_id, it)
+    for it in items:
+        reasons = []
+        if indexed(it):
+            reasons.append("DUPLICATE_FILE_IN_INDEX")
+        if it.lab_id and original[it.lab_id] is not it:
+            reasons.append("DUPLICATE_ID_IN_BATCH")
+        if reasons:
+            it.is_duplicate = True
+            it.selected = False
+        if it.already_in_tracker:
+            reasons.append("ALREADY_IN_TRACKER")
+        it.flags = it.flags + reasons
 
 
 def build_items(cases, tracker_path=None, memory: Memory = None):
     """One item per sample record (current and older samples), in case order.
 
-    Default selection (Sec. 6): current samples not already in the tracker are
-    selected. History samples are never pre-selected. Already-in-tracker items
-    are never selected.
+    Default selection: current samples are selected, including ones already in
+    the tracker so their blank cells get filled (user decision 2026-12-28).
+    History samples and duplicates are not pre-selected.
     """
     known = _existing_tracker_lab_ids(tracker_path) if tracker_path else set()
     items = []
@@ -228,7 +261,7 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
                 is_history=is_history,
                 already_in_tracker=already,
                 flags=flags,
-                selected=(not is_history) and (not already),
+                selected=not is_history,  # current samples: new rows, or fill blanks
                 site=site,
                 code=code,
                 asset_suggestion=(memory.asset_for(site, code) or "") if memory else "",
@@ -237,6 +270,7 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
                 page=int(c.get("start") or 1),
                 archive_path=c.get("_archive_path") or "",
             ))
+    mark_duplicates(items, cases)
     return items
 
 
@@ -261,8 +295,12 @@ def apply_overrides(case: dict, overrides: dict) -> tuple[dict, list]:
     return out, unapplied
 
 
-def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None, progress=None):
-    """Merge the selected, not-already-in-tracker items. One merge per archived file.
+def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None, progress=None,
+                exclude_duplicates: bool = True):
+    """Merge the selected items. One merge per archived file.
+
+    exclude_duplicates: rows marked as duplicates are never written. Either way,
+    each Lab ID is written from one copy only, so copies cannot contradict.
 
     Each merge_selected call makes its own backup (Sec. 11). Returns a list of
     (serial, archive_path, MergeReport) tuples.
@@ -273,15 +311,25 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
     resolve_asset_code itself found nothing -- see tracker.merge_selected's
     asset_memory parameter for the exact precedence.
     """
+    def usable(it):
+        return not (exclude_duplicates and it.is_duplicate)
+
+    picked = {it.case_index for it in items if it.selected and usable(it)}
+    owner = {}
+    for it in sorted(items, key=lambda i: (not i.selected, i.is_duplicate, i.is_history)):
+        if it.case_index in picked and usable(it):
+            owner.setdefault(it.lab_id, it.case_index)
     groups = {}
     for it in items:
         # Only the reviewer's selection decides. A selected current sample already in
         # the tracker goes through fill-empty-only (Sec. 6); a selected history sample
         # already in the tracker is skipped by merge_selected itself (Sec. 6 "Older samples").
-        if not it.selected:
+        if not it.selected or not usable(it):
             continue
         case = cases[it.case_index]
         eff, _ = apply_overrides(case, it.overrides)
+        eff["_skip_lab_ids"] = {o.lab_id for o in items
+                                if o.case_index == it.case_index and owner.get(o.lab_id) != it.case_index}
         key = (case["_serial"], case["_archive_path"])
         groups.setdefault(key, {})[it.case_index] = eff
     reports = []

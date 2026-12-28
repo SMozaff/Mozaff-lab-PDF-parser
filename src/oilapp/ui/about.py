@@ -21,7 +21,8 @@ class AboutDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"About {APP_NAME}")
         self.setModal(True)
-        self.setFixedWidth(460)
+        self.setMinimumWidth(420)
+        self.setSizeGripEnabled(True)
 
         header = QHBoxLayout()
         logo = QLabel()

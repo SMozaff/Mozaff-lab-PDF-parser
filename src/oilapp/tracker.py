@@ -69,6 +69,9 @@ MEASUREMENTS_HEADERS = [
 ]
 
 
+PROVENANCE = {"PDF Serial Number", "PDF Starting Page", "PDF Archive Path", "PDF Report Date (Jalali)"}
+
+
 def oil_headers(tracker: Path) -> list:
     """The Oil samples header row actually in this file. Files made before the
     "Producer" column (2026-12-26) are still accepted; anything else is refused."""
@@ -465,7 +468,7 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
 
             for rec in records:
                 lab_id = rec["_lab_id"]
-                if not lab_id:
+                if not lab_id or lab_id in case.get("_skip_lab_ids", ()):
                     continue
 
                 # Older samples / history rows (blueprint Sec. 6 "Older samples") --
@@ -513,6 +516,10 @@ def merge_selected(tracker: Path, cases, backups_dir: Path, *, serial=None, arch
                         if not parsed_v:
                             continue
                         existing_v = existing.get(h, "")
+                        # Where a row came from differs between copies of one
+                        # report; it is not a disagreement about the sample.
+                        if h in PROVENANCE and existing_v not in (None, ""):
+                            continue
                         if existing_v in (None, ""):
                             oil_xml = _set_cell_in_sheet(oil_xml, get_column_letter(col_i + 1), row_num, parsed_v)
                             report.filled_cells += 1

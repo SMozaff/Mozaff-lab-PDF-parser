@@ -20,6 +20,8 @@ class Event:
     total: int = 0             # number of items in this stage
     level: str = "info"
     outcome: str = ""          # empty while the item is still being worked on
+    item: str = ""             # file name, for the end-of-run summary
+    reason: str = ""           # plain words, when the item was not processed
 
 
 ProgressFn = Optional[Callable[[Event], None]]
