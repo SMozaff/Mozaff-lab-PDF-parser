@@ -451,3 +451,25 @@ def test_cancel_stops_the_job_and_reports_it():
     QTimer.singleShot(600, dialog.accept)
     dialog.run(job, done.append, failed.append)
     assert done == [] and failed and failed[0].startswith("cancelled")
+
+
+def test_splash_start_button_opens_the_app_only_when_ready():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    import oilapp.ui.main_window as mw
+    from oilapp.config import ROOT
+
+    QApplication.instance() or QApplication([])
+    splash = mw.SplashWindow(QPixmap(str(ROOT / "assets" / "splash.png")), min_ms=10_000)
+    opened = []
+    splash.startup_closed.connect(lambda: opened.append(1))
+    splash.show()
+    assert not splash.start_btn.isEnabled()
+    splash.mark_ready()
+    splash._mark_min_done()
+    assert splash.start_btn.isEnabled()
+    splash.start_btn.click()
+    assert opened == [1] and not splash.isVisible()

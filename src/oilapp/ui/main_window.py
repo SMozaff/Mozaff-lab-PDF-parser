@@ -677,7 +677,7 @@ def _splash_display_size(image_size: QSize, available_size: QSize, footer_height
 
 
 class SplashWindow(QWidget):
-    """Startup splash: a normal, always-on-top window that the user must close.
+    """Startup splash: an always-on-top window with a Start button.
 
     The main window is shown only after this window is closed, and closing is
     allowed only once the app is ready and the minimum time has passed.
@@ -703,7 +703,19 @@ class SplashWindow(QWidget):
         self.status.setWordWrap(True)
         self.status.setStyleSheet("color:#d8fba3; padding:8px;")
         lay.addWidget(self.status)
-        footer_height = max(40, self.status.sizeHint().height())
+        self.start_btn = QPushButton("Start")
+        self.start_btn.setEnabled(False)  # until loading and the minimum time are done
+        self.start_btn.setDefault(True)
+        self.start_btn.setAutoDefault(True)  # Enter works too
+        self.start_btn.setMinimumWidth(180)
+        self.start_btn.setStyleSheet(
+            "QPushButton { background:#d8fba3; color:#052d29; border-radius:8px;"
+            " padding:8px 24px; font-weight:600; }"
+            "QPushButton:disabled { background:#31524d; color:#8aa39f; }")
+        self.start_btn.clicked.connect(self.close)
+        lay.addWidget(self.start_btn, 0, Qt.AlignHCenter)
+        lay.addSpacing(10)
+        footer_height = max(40, self.status.sizeHint().height()) + self.start_btn.sizeHint().height() + 10
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry().size() if screen else QSize(1280, 800)
         size = _splash_display_size(pixmap.size(), available, footer_height)
@@ -723,7 +735,9 @@ class SplashWindow(QWidget):
 
     def _refresh(self):
         if self.can_close():
-            self.status.setText(f"Ready. Close this window to open {APP_NAME}.")
+            self.status.setText(f"Ready. Click Start to open {APP_NAME}.")
+            self.start_btn.setEnabled(True)
+            self.start_btn.setFocus()
 
     def closeEvent(self, ev):
         if not self.can_close():
