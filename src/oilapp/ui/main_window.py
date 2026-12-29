@@ -151,6 +151,16 @@ class OrganizeTab(QWidget):
     def root(self) -> Path:
         return Path(self.root_edit.text())
 
+    def _intake(self, sources):
+        from oilapp.ui.progress_dialog import ProgressDialog
+
+        root = self.root()
+        ProgressDialog("Add PDF files", self, getattr(self.window(), "matrix_state", None)).run(
+            lambda emit: intake_sources(root, sources, progress=emit),
+            self._report_intake,
+            lambda msg: self.log.append(f"STOPPED: {msg}"),
+        )
+
     def _report_intake(self, result):
         for p in result.placed:
             self.log.append(f"[added] {p.name}")
@@ -159,28 +169,18 @@ class OrganizeTab(QWidget):
 
     def pick_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Pick PDF files", "", "PDF files (*.pdf)")
-        if not paths:
-            return
-        result = intake_sources(self.root(), paths)
-        self._report_intake(result)
+        if paths:
+            self._intake(paths)
 
     def pick_zip(self):
         path, _ = QFileDialog.getOpenFileName(self, "Pick a zip of PDFs", "", "Zip files (*.zip)")
-        if not path:
-            return
-        try:
-            result = intake_sources(self.root(), [path])
-        except Exception as exc:  # noqa: BLE001
-            self.log.append(f"STOPPED: {exc}")
-            return
-        self._report_intake(result)
+        if path:
+            self._intake([path])
 
     def pick_folder(self):
         path = QFileDialog.getExistingDirectory(self, "Pick a folder of PDFs")
-        if not path:
-            return
-        result = intake_sources(self.root(), [path])
-        self._report_intake(result)
+        if path:
+            self._intake([path])
 
     def run_organize(self):
         from oilapp.ui.progress_dialog import ProgressDialog

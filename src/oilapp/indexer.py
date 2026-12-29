@@ -15,6 +15,8 @@ file's append-only guarantee enforced by the only writer that touches it.
 """
 from openpyxl import Workbook, load_workbook
 
+from .safeio import replace_durably
+
 HEADERS = [
     "Lab ID", "Serial", "Starting page", "Page count", "Archive path",
     "Report date (Jalali)", "Original file name", "File size", "SHA-256",
@@ -46,5 +48,8 @@ def append_index_rows(path, rows):
     for row in rows:
         ws.append([row.get(h, "") for h in HEADERS])
 
-    wb.save(path)
+    # A power cut must not leave a half-written index.
+    tmp = path.with_name(path.name + ".tmp")
+    wb.save(tmp)
+    replace_durably(tmp, path)
     return path

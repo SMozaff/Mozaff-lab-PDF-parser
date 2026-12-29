@@ -419,3 +419,29 @@ def test_review_rows_are_dropped_when_the_output_file_changes(tmp_path, monkeypa
     assert tab.items == [] and tab.tracker_edit.text() == target
     tab.pick_new_output()  # same name again: refused, and nothing stays selected
     assert tab.tracker_edit.text() == ""
+
+
+def test_cancel_stops_the_job_and_reports_it():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import time
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from oilapp.progress import Event
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    QApplication.instance() or QApplication([])
+    dialog = ProgressDialog("t")
+    failed, done = [], []
+
+    def job(emit):
+        for i in range(500):
+            emit(Event("extract", f"file {i}"))
+            time.sleep(0.01)
+
+    QTimer.singleShot(100, dialog.cancel)
+    QTimer.singleShot(600, dialog.accept)
+    dialog.run(job, done.append, failed.append)
+    assert done == [] and failed and failed[0].startswith("cancelled")

@@ -37,8 +37,9 @@ from openpyxl import load_workbook
 from .asset import resolve_site
 from .mapping import sample_records
 from .parser import parse_file
+from .organizer import CACHE_REL
 from .rawdata import _existing_tracker_lab_ids, write_rawdata
-from .progress import Event, noop
+from .progress import Event, noop, Cancelled
 from .tracker import merge_groups
 
 MEMORY_REL = Path("config") / "memory.json"
@@ -126,7 +127,7 @@ def build_cases(root: Path, progress=None):
             raise FileNotFoundError(f"Index row points to a missing archive file: {root / archive_rel}")
     from .workers import parse_many
 
-    parsed = parse_many([root / a for a in by_archive], "extract", emit)
+    parsed = parse_many([root / a for a in by_archive], "extract", emit, cache_dir=root / CACHE_REL)
     for i, (archive_rel, index_rows) in enumerate(by_archive.items(), 1):
         kind, value = parsed[root / archive_rel]
         if kind == "err":
@@ -317,5 +318,8 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
     except Exception as exc:  # noqa: BLE001 - reported, then re-raised
         emit(Event("merge", f"error: nothing was saved: {exc}", level="error", outcome="error"))
         raise
-    emit(Event("merge", "Tracker saved", level="ok"))
+    try:
+        emit(Event("merge", "Tracker saved", level="ok"))
+    except Cancelled:
+        pass  # too late to cancel: the file is already saved
     return reports

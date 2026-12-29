@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QDialog, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
+from oilapp.progress import Cancelled
 from oilapp.ui.progress_matrix import MatrixState, MatrixWidget
 
 SUCCESS = {"moved", "extracted", "merged"}
@@ -20,14 +21,24 @@ class _Worker(QThread):
     event = Signal(object)
     succeeded = Signal(object)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, fn):
         super().__init__()
         self._fn = fn
+        self.cancel_requested = False
+
+    def _emit(self, event):
+        if self.cancel_requested:
+            raise Cancelled()
+        self.event.emit(event)
 
     def run(self):
         try:
-            result = self._fn(self.event.emit)
+            result = self._fn(self._emit)
+        except Cancelled:
+            self.cancelled.emit()
+            return
         except Exception as exc:  # noqa: BLE001 - shown in the monitor
             self.failed.emit(f"{type(exc).__name__}: {exc}")
             return
@@ -72,6 +83,11 @@ class ProgressDialog(QDialog):
         self.close_btn.clicked.connect(self.accept)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setProperty("secondary", True)
+        self.cancel_btn.setToolTip("Stop after the current file. Finished work is kept.")
+        self.cancel_btn.clicked.connect(self.cancel)
+        buttons.addWidget(self.cancel_btn)
         buttons.addWidget(self.close_btn)
 
         lay.addWidget(self.status)
@@ -90,6 +106,7 @@ class ProgressDialog(QDialog):
         self._worker.event.connect(self.handle)
         self._worker.succeeded.connect(self._ok)
         self._worker.failed.connect(self._bad)
+        self._worker.cancelled.connect(self._stopped)
         self._worker.start()
         result = self.exec()
         self._worker.wait()
@@ -106,8 +123,21 @@ class ProgressDialog(QDialog):
         self._finish(f"Stopped: {message}")
         self._on_fail(message)
 
+    def cancel(self):
+        if not self._running:
+            return
+        self._worker.cancel_requested = True
+        self.cancel_btn.setEnabled(False)
+        self.status.setText("Cancelling after the current file...")
+
+    def _stopped(self):
+        message = "cancelled. Run the step again to continue where it stopped."
+        self._finish("Cancelled.")
+        self._on_fail(message)
+
     def _finish(self, text: str):
         self._running = False
+        self.cancel_btn.setEnabled(False)
         self.status.setText(text)
         if text.startswith("Finished"):
             self.matrix_state.advance_to(100)

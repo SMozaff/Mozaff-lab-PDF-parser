@@ -27,5 +27,10 @@ class Event:
 ProgressFn = Optional[Callable[[Event], None]]
 
 
+class Cancelled(BaseException):
+    """Raised by a progress callback to stop a job between two files. Not an
+    Exception, so per-file error handling cannot swallow it."""
+
+
 def noop(_event: Event) -> None:
     return None

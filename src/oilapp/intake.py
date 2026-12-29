@@ -7,10 +7,13 @@ stays; only how files GET INTO Inbox changes).
 Nothing here decides anything about parsing, dedup, or the tracker -- it is
 purely "take these picked paths, end up with PDFs sitting in Inbox/".
 """
+import os
 import shutil
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .progress import Event, noop
 
 
 class IntakeError(RuntimeError):
@@ -33,16 +36,28 @@ def _unique_dest(folder: Path, name: str) -> Path:
     return dest
 
 
-def _copy_pdf(src: Path, inbox: Path, result: IntakeResult):
+def _write_pdf(dest: Path, fill):
+    """Write under a temporary name first, so a half-copied PDF is never seen."""
+    part = dest.with_name(dest.name + ".part")
+    try:
+        fill(part)
+        os.replace(part, dest)
+    finally:
+        if part.exists():
+            part.unlink()
+
+
+def _copy_pdf(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     if src.suffix.lower() != ".pdf":
         result.skipped.append((src.name, "not a .pdf file"))
         return
     dest = _unique_dest(inbox, src.name)
-    shutil.copy2(src, dest)
+    _write_pdf(dest, lambda part: shutil.copy2(src, part))
     result.placed.append(dest)
+    emit(Event("intake", f"added: {dest.name}"))
 
 
-def _extract_zip(src: Path, inbox: Path, result: IntakeResult):
+def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     """Extract only .pdf members, flattened into Inbox (no subfolders kept --
     Inbox is a flat drop zone, same as the manual-drop workflow already was).
     Rejects path traversal (.. or absolute members) defensively, since zip
@@ -64,24 +79,29 @@ def _extract_zip(src: Path, inbox: Path, result: IntakeResult):
                 result.skipped.append((info.filename, "not a .pdf file"))
                 continue
             dest = _unique_dest(inbox, member_path.name)
-            with zf.open(info) as fsrc, open(dest, "wb") as fdst:
-                shutil.copyfileobj(fsrc, fdst)
+            def unzip(part, info=info):
+                with zf.open(info) as fsrc, open(part, "wb") as fdst:
+                    shutil.copyfileobj(fsrc, fdst)
+
+            _write_pdf(dest, unzip)
             result.placed.append(dest)
+            emit(Event("intake", f"added: {dest.name}"))
 
 
-def _copy_folder(src: Path, inbox: Path, result: IntakeResult):
+def _copy_folder(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     """Non-recursive: only *.pdf directly inside the picked folder, matching
     the existing organize() behaviour of scanning Inbox with a flat glob."""
     for item in sorted(src.iterdir()):
         if item.is_file() and item.suffix.lower() == ".pdf":
             dest = _unique_dest(inbox, item.name)
-            shutil.copy2(item, dest)
+            _write_pdf(dest, lambda part, item=item: shutil.copy2(item, part))
             result.placed.append(dest)
+            emit(Event("intake", f"added: {dest.name}"))
         elif item.is_file():
             result.skipped.append((item.name, "not a .pdf file"))
 
 
-def intake_sources(root: Path, sources: list) -> IntakeResult:
+def intake_sources(root: Path, sources: list, progress=None) -> IntakeResult:
     """sources: a list of Path (or str) pointing at PDF files, .zip files,
     and/or folders, in any combination. Copies/extracts PDFs into root/Inbox.
     Never touches organize()'s dedupe/serial/Archive logic -- that still runs
@@ -91,6 +111,7 @@ def intake_sources(root: Path, sources: list) -> IntakeResult:
     inbox = root / "Inbox"
     inbox.mkdir(parents=True, exist_ok=True)
     result = IntakeResult()
+    emit = progress or noop
 
     for raw in sources:
         src = Path(raw)
@@ -98,11 +119,11 @@ def intake_sources(root: Path, sources: list) -> IntakeResult:
             result.skipped.append((str(src), "does not exist"))
             continue
         if src.is_dir():
-            _copy_folder(src, inbox, result)
+            _copy_folder(src, inbox, result, emit)
         elif src.suffix.lower() == ".zip":
-            _extract_zip(src, inbox, result)
+            _extract_zip(src, inbox, result, emit)
         elif src.suffix.lower() == ".pdf":
-            _copy_pdf(src, inbox, result)
+            _copy_pdf(src, inbox, result, emit)
         else:
             result.skipped.append((src.name, "not a .pdf or .zip file or a folder"))
 

@@ -14,6 +14,8 @@ from pathlib import Path
 
 from openpyxl.utils import column_index_from_string, get_column_letter
 
+from .safeio import replace_durably
+
 
 class Formula(str):
     """A cell formula, without the leading "="."""
@@ -193,7 +195,7 @@ class Book:
 
             load_workbook(tmp, read_only=True).close()
             tmp.chmod(dest.stat().st_mode & 0o777 if dest.exists() else 0o644)  # mkstemp makes 0600
-            os.replace(tmp, dest)
+            replace_durably(tmp, dest)
         finally:
             if tmp.exists():
                 tmp.unlink()

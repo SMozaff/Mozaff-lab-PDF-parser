@@ -36,6 +36,7 @@ from .parser import parse_file
 
 _JALALI_DATE = re.compile(r"^(\d{4})/(\d{2})/(\d{2})$")
 COUNTER_REL = Path("config") / "serial_counter.json"
+CACHE_REL = Path("config") / "parse_cache"
 
 
 class OrganizeError(RuntimeError):
@@ -126,6 +127,28 @@ def _unique_dest(folder: Path, name: str) -> Path:
     return dest
 
 
+def recover_unindexed(root: Path) -> list:
+    """A power cut between moving a PDF into Archive and writing its Index rows
+    would hide that file for good. Put such files back into Inbox."""
+    root = Path(root)
+    known = set()
+    index_path = root / "Index.xlsx"
+    if index_path.exists():
+        wb = load_workbook(index_path, read_only=True)
+        rows = wb.active.iter_rows(values_only=True)
+        col = list(next(rows)).index("Archive path")
+        known = {str(r[col]) for r in rows if r[col]}
+        wb.close()
+    back = []
+    for src in sorted((root / "Archive").rglob("*.pdf")):
+        if src.relative_to(root).as_posix() not in known:
+            dest = _unique_dest(root / "Inbox", src.name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dest))
+            back.append(dest.name)
+    return back
+
+
 def organize(root: Path, now=None, progress=None) -> list:
     """Process every PDF in root/Inbox. Returns one FileResult per file.
 
@@ -142,6 +165,8 @@ def organize(root: Path, now=None, progress=None) -> list:
     emit = progress or noop
 
     inbox.mkdir(parents=True, exist_ok=True)
+    for name in recover_unindexed(root):
+        emit(Event("organize", f"recovered after an interrupted run: {name}", level="warn"))
     existing_shas, existing_labs = _index_state(index_path)
     pdfs = sorted(inbox.glob("*.pdf"))
     total = len(pdfs)
@@ -150,7 +175,7 @@ def organize(root: Path, now=None, progress=None) -> list:
     # below stays sequential because it moves files and appends to Index.xlsx.
     from .workers import parse_many
 
-    parsed = parse_many(pdfs, "organize", emit)
+    parsed = parse_many(pdfs, "organize", emit, cache_dir=root / CACHE_REL)
 
     def add(fr):
         results.append(fr)
