@@ -3,6 +3,7 @@
 One source for the in-app guide, the table tooltips and docs/FLAGS.md
 (regenerate with:  python -m oilapp.flag_guide > docs/FLAGS.md).
 """
+from .i18n import tr
 
 # (flag, meaning, what to do)
 GROUPS = [
@@ -99,19 +100,19 @@ _BY_NAME = {flag: (meaning, action) for _, rows in GROUPS for flag, meaning, act
 
 def describe(flag: str) -> str:
     meaning, action = _BY_NAME.get(flag, ("No explanation available.", ""))
-    return f"{flag}: {meaning}" + (f"\nWhat to do: {action}" if action else "")
+    return f"{flag}: {tr(meaning)}" + (f"\n{tr('What to do:')} {tr(action)}" if action else "")
 
 
 def explain_file(action: str, detail: str) -> str:
     """Why a file was not processed, in plain words."""
     if action == "duplicate":
-        return "Exact copy of a file processed before. Moved to Inbox/Duplicates."
+        return tr("Exact copy of a file processed before. Moved to Inbox/Duplicates.")
     if action == "held" and detail.startswith("DUPLICATE_LAB_ID_IN_FILE"):
         ids = detail.partition(":")[2].strip()
-        return f"The same Lab ID occurs twice inside this file ({ids}). Left in Inbox."
+        return tr("The same Lab ID occurs twice inside this file ({ids}). Left in Inbox.").format(ids=ids)
     if action == "held":
-        return "No lab report was found in it (is it the supported report layout?). Left in Inbox."
-    return f"Processing failed ({detail}). Check whether the file is damaged."
+        return tr("No lab report was found in it (is it the supported report layout?). Left in Inbox.")
+    return tr("Processing failed ({detail}). Check whether the file is damaged.").format(detail=detail)
 
 
 def search_markdown(query: str) -> str:
@@ -125,27 +126,29 @@ def search_markdown(query: str) -> str:
         return as_markdown()
     lines = []
     for title, rows in GROUPS + [("File results (Organize step)", [(n, t, "") for n, t in FILE_OUTCOMES])]:
-        hits = [r for r in rows if all(w in plain(" ".join((title,) + r)) for w in words)]
+        hits = [r for r in rows
+                if all(w in plain(" ".join((title, tr(title), tr(r[0])) + r + (tr(r[1]), tr(r[2]) if r[2] else "")))
+                       for w in words)]
         if hits:
-            lines += [f"## {title}", ""]
+            lines += [f"## {tr(title)}", ""]
             for name, meaning, action in hits:
-                lines += [f"### {name}", "", meaning, ""]
+                lines += [f"### {tr(name)}", "", tr(meaning), ""]
                 if action:
-                    lines += [f"**What to do:** {action}", ""]
-    return "\n".join(lines) or "Nothing matches. Try one word, such as **date** or **duplicate**."
+                    lines += [f"**{tr('What to do:')}** {tr(action)}", ""]
+    return "\n".join(lines) or tr("Nothing matches. Try one word, such as **date** or **duplicate**.")
 
 
 def as_markdown() -> str:
-    lines = ["# Flag guide", "",
-             "A flag belongs to the whole report, so the current sample and its older samples show the same "
-             "report flags.", ""]
+    lines = [f"# {tr('Flag guide')}", "",
+             tr("A flag belongs to the whole report, so the current sample and its older samples show the same "
+                "report flags."), ""]
     for title, rows in GROUPS:
-        lines += [f"## {title}", ""]
+        lines += [f"## {tr(title)}", ""]
         for flag, meaning, action in rows:
-            lines += [f"### {flag}", "", meaning, "", f"**What to do:** {action}", ""]
-    lines += ["## File results (Organize step)", ""]
-    lines += [f"- **{name}**: {text}" for name, text in FILE_OUTCOMES]
-    lines += ["", "## Not shown yet", "", NOT_SHOWN]
+            lines += [f"### {flag}", "", tr(meaning), "", f"**{tr('What to do:')}** {tr(action)}", ""]
+    lines += [f"## {tr('File results (Organize step)')}", ""]
+    lines += [f"- **{tr(name)}**: {tr(text)}" for name, text in FILE_OUTCOMES]
+    lines += ["", f"## {tr('Not shown yet')}", "", tr(NOT_SHOWN)]
     return "\n".join(lines)
 
 

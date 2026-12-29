@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from oilapp.config import APP_NAME, APP_VERSION, ROOT
+from oilapp.i18n import tr
 from oilapp.ui import icons, theme
 
 CREDITS = (
@@ -19,7 +20,7 @@ CREDITS = (
 class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"About {APP_NAME}")
+        self.setWindowTitle(tr("About {app}").format(app=APP_NAME))
         self.setModal(True)
         self.setMinimumWidth(420)
         self.setSizeGripEnabled(True)
@@ -29,8 +30,8 @@ class AboutDialog(QDialog):
         logo.setPixmap(_icon_pixmap(ROOT / "assets" / "icon.png", 72))
         title = QLabel(
             f"<div style='font-size:18px;font-weight:600'>{APP_NAME}</div>"
-            f"<div style='color:{theme.TEXT_SECONDARY}'>Version {APP_VERSION}</div>"
-            "<div>Extract. Validate. Track.</div>")
+            f"<div style='color:{theme.TEXT_SECONDARY}'>{tr("Version")} {APP_VERSION}</div>"
+            f"<div>{tr('Extract. Validate. Track.')}</div>")
         title.setTextFormat(Qt.RichText)
         header.addWidget(logo)
         header.addWidget(title, 1)
@@ -42,19 +43,19 @@ class AboutDialog(QDialog):
             pic = QLabel()
             pic.setPixmap(fn().pixmap(32, 32))
             pic.setAlignment(Qt.AlignCenter)
-            label = QLabel(name)
+            label = QLabel(tr(name))
             label.setObjectName("caption")
             label.setAlignment(Qt.AlignCenter)
             cell.addWidget(pic)
             cell.addWidget(label)
             feature_row.addLayout(cell)
 
-        credits_title = QLabel("<b>Built with</b>")
-        credits = QLabel("<br>".join(CREDITS))
+        credits_title = QLabel(tr("<b>Built with</b>"))
+        credits = QLabel("<br>".join(tr(c) for c in CREDITS))
         credits.setWordWrap(True)
         credits.setObjectName("caption")
 
-        close = QPushButton("Close")
+        close = QPushButton(tr("Close"))
         close.clicked.connect(self.accept)
         footer = QHBoxLayout()
         footer.addStretch(1)

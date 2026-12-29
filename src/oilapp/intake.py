@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .progress import Event, noop
+from .i18n import tr
 
 
 class IntakeError(RuntimeError):
@@ -49,12 +50,12 @@ def _write_pdf(dest: Path, fill):
 
 def _copy_pdf(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     if src.suffix.lower() != ".pdf":
-        result.skipped.append((src.name, "not a .pdf file"))
+        result.skipped.append((src.name, tr("not a .pdf file")))
         return
     dest = _unique_dest(inbox, src.name)
     _write_pdf(dest, lambda part: shutil.copy2(src, part))
     result.placed.append(dest)
-    emit(Event("intake", f"added: {dest.name}"))
+    emit(Event("intake", tr("added: {name}").format(name=dest.name)))
 
 
 def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
@@ -65,7 +66,7 @@ def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     try:
         zf = zipfile.ZipFile(src)
     except zipfile.BadZipFile as exc:
-        raise IntakeError(f"{src.name}: not a valid zip file") from exc
+        raise IntakeError(tr("{name}: not a valid zip file").format(name=src.name)) from exc
 
     with zf:
         for info in zf.infolist():
@@ -73,10 +74,10 @@ def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
                 continue
             member_path = Path(info.filename)
             if member_path.is_absolute() or ".." in member_path.parts:
-                result.skipped.append((info.filename, "unsafe path inside zip, skipped"))
+                result.skipped.append((info.filename, tr("unsafe path inside zip, skipped")))
                 continue
             if member_path.suffix.lower() != ".pdf":
-                result.skipped.append((info.filename, "not a .pdf file"))
+                result.skipped.append((info.filename, tr("not a .pdf file")))
                 continue
             dest = _unique_dest(inbox, member_path.name)
             def unzip(part, info=info):
@@ -85,7 +86,7 @@ def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
 
             _write_pdf(dest, unzip)
             result.placed.append(dest)
-            emit(Event("intake", f"added: {dest.name}"))
+            emit(Event("intake", tr("added: {name}").format(name=dest.name)))
 
 
 def _copy_folder(src: Path, inbox: Path, result: IntakeResult, emit=noop):
@@ -96,9 +97,9 @@ def _copy_folder(src: Path, inbox: Path, result: IntakeResult, emit=noop):
             dest = _unique_dest(inbox, item.name)
             _write_pdf(dest, lambda part, item=item: shutil.copy2(item, part))
             result.placed.append(dest)
-            emit(Event("intake", f"added: {dest.name}"))
+            emit(Event("intake", tr("added: {name}").format(name=dest.name)))
         elif item.is_file():
-            result.skipped.append((item.name, "not a .pdf file"))
+            result.skipped.append((item.name, tr("not a .pdf file")))
 
 
 def intake_sources(root: Path, sources: list, progress=None) -> IntakeResult:
@@ -116,7 +117,7 @@ def intake_sources(root: Path, sources: list, progress=None) -> IntakeResult:
     for raw in sources:
         src = Path(raw)
         if not src.exists():
-            result.skipped.append((str(src), "does not exist"))
+            result.skipped.append((str(src), tr("does not exist")))
             continue
         if src.is_dir():
             _copy_folder(src, inbox, result, emit)
@@ -125,6 +126,6 @@ def intake_sources(root: Path, sources: list, progress=None) -> IntakeResult:
         elif src.suffix.lower() == ".pdf":
             _copy_pdf(src, inbox, result, emit)
         else:
-            result.skipped.append((src.name, "not a .pdf or .zip file or a folder"))
+            result.skipped.append((src.name, tr("not a .pdf or .zip file or a folder")))
 
     return result

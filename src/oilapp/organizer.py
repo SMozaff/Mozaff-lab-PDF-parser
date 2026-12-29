@@ -25,6 +25,7 @@ import re
 import shutil
 from collections import Counter
 from .flag_guide import explain_file
+from .i18n import tr
 from .progress import Event, noop
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,9 +71,9 @@ def _read_counter(root: Path) -> int:
         nxt = int(data["next"])
     except (ValueError, KeyError, TypeError) as exc:
         # Fail closed: never silently restart numbering.
-        raise OrganizeError(f"serial counter unreadable, not overwriting: {p}") from exc
+        raise OrganizeError(tr("serial counter unreadable, not overwriting: {path}").format(path=p)) from exc
     if nxt < 1:
-        raise OrganizeError(f"serial counter invalid, not overwriting: {p}")
+        raise OrganizeError(tr("serial counter invalid, not overwriting: {path}").format(path=p))
     return nxt
 
 
@@ -113,7 +114,7 @@ def _index_state(index_path: Path):
 def _month_folder(jalali_date: str) -> str:
     m = _JALALI_DATE.match(jalali_date or "")
     if not m:
-        raise ValueError(f"report date not a Jalali date: {jalali_date!r}")
+        raise ValueError(tr("report date not a Jalali date: {date}").format(date=repr(jalali_date)))
     return f"{m.group(1)}-{m.group(2)}"
 
 
@@ -166,7 +167,7 @@ def organize(root: Path, now=None, progress=None) -> list:
 
     inbox.mkdir(parents=True, exist_ok=True)
     for name in recover_unindexed(root):
-        emit(Event("organize", f"recovered after an interrupted run: {name}", level="warn"))
+        emit(Event("organize", tr("recovered after an interrupted run: {name}").format(name=name), level="warn"))
     existing_shas, existing_labs = _index_state(index_path)
     pdfs = sorted(inbox.glob("*.pdf"))
     total = len(pdfs)
@@ -180,12 +181,12 @@ def organize(root: Path, now=None, progress=None) -> list:
     def add(fr):
         results.append(fr)
         level = {"moved": "ok", "duplicate": "warn", "held": "warn"}.get(fr.action, "error")
-        emit(Event("organize", f"{fr.action}: {fr.name} - {fr.detail}".rstrip(" -"),
+        emit(Event("organize", f"{tr(fr.action)}: {fr.name} - {fr.detail}".rstrip(" -"),
                    index=i, total=total, level=level, outcome=fr.action, item=fr.name,
                    reason="" if fr.action == "moved" else explain_file(fr.action, fr.detail)))
 
     for i, src in enumerate(pdfs, 1):
-        emit(Event("organize", f"Checking {src.name}", index=i, total=total))
+        emit(Event("organize", tr("Checking {name}").format(name=src.name), index=i, total=total))
         try:
             sha = _sha256(src)
             size = src.stat().st_size
@@ -194,7 +195,7 @@ def organize(root: Path, now=None, progress=None) -> list:
                 dup_dir = inbox / "Duplicates"
                 dup_dir.mkdir(exist_ok=True)
                 shutil.move(str(src), str(_unique_dest(dup_dir, src.name)))
-                add(FileResult(src.name, "duplicate", "SHA-256 already in Index"))
+                add(FileResult(src.name, "duplicate", tr("SHA-256 already in Index")))
                 continue
 
             kind, value = parsed[src]
@@ -202,7 +203,7 @@ def organize(root: Path, now=None, progress=None) -> list:
                 raise value
             cases, _flags = value
             if not cases:
-                add(FileResult(src.name, "held", "no cases found"))
+                add(FileResult(src.name, "held", tr("no cases found")))
                 continue
 
             lab_counts = Counter(c["lab_id"] for c in cases)
@@ -225,7 +226,7 @@ def organize(root: Path, now=None, progress=None) -> list:
             folder_path.mkdir(parents=True, exist_ok=True)
             dest = folder_path / f"{serial}.pdf"
             if dest.exists():
-                raise OrganizeError(f"archive target already exists, not overwriting: {dest}")
+                raise OrganizeError(tr("archive target already exists, not overwriting: {path}").format(path=dest))
             archive_rel = f"Archive/{first_folder}/{serial}.pdf"
 
             shutil.move(str(src), str(dest))
@@ -254,7 +255,7 @@ def organize(root: Path, now=None, progress=None) -> list:
             existing_shas.add(sha)
             existing_labs.update(c["lab_id"] for c in cases)
             add(FileResult(
-                src.name, "moved", f"{len(cases)} case(s)", serial, archive_rel, file_flags))
+                src.name, "moved", tr("{n} case(s)").format(n=len(cases)), serial, archive_rel, file_flags))
         except OrganizeError:
             raise
         except Exception as exc:  # noqa: BLE001 - report per file, keep going

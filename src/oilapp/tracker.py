@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .flags import check_measurement_contradiction
+from .i18n import tr
 from .mapping import OIL_SAMPLES_HEADERS, NEVER_FILLED, sample_records
 from .views import OIL_HEADER_ROW, rebuild
 from .xlsxio import Book
@@ -52,8 +53,8 @@ def oil_headers(tracker: Path) -> list:
     found, _ = read_rows(tracker, "Oil samples", OIL_HEADER_ROW)
     if found != OIL_SAMPLES_HEADERS:
         raise ValueError(
-            f"{Path(tracker).name} uses an older or unknown column layout. "
-            "Choose 'New file' and import the PDFs again."
+            tr("{name} uses an older or unknown column layout. "
+               "Choose 'New file' and import the PDFs again.").format(name=Path(tracker).name)
         )
     return found
 
@@ -84,7 +85,8 @@ def check_not_locked(tracker: Path):
     lf = _lock_file(tracker)
     if lf.exists():
         raise TrackerLockedError(
-            f"{tracker.name} appears to be open in Excel (lock file {lf.name} present)"
+            tr("{name} appears to be open in Excel (lock file {lock} present)").format(
+                name=tracker.name, lock=lf.name)
         )
 
 
@@ -140,7 +142,7 @@ def derive_blank_template(source_tracker: Path, dest: Path) -> Path:
     The source is only read."""
     source_tracker, dest = Path(source_tracker), Path(dest)
     if dest.exists():
-        raise FileExistsError(f"refusing to overwrite an existing file: {dest}")
+        raise FileExistsError(tr("refusing to overwrite an existing file: {path}").format(path=dest))
     oil_headers(source_tracker)
     dest.parent.mkdir(parents=True, exist_ok=True)
     book = Book(source_tracker)

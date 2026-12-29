@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from oilapp.progress import Cancelled
+from oilapp.i18n import tr
 from oilapp.ui.progress_matrix import MatrixState, MatrixWidget
 
 SUCCESS = {"moved", "extracted", "merged"}
@@ -58,7 +59,7 @@ class ProgressDialog(QDialog):
         self._counts = {"total": 0, "completed": 0, "successful": 0, "skipped": 0, "corrupted": 0}
 
         lay = QVBoxLayout(self)
-        self.status = QLabel("Starting...")
+        self.status = QLabel(tr("Starting..."))
         self.matrix = MatrixWidget(self.matrix_state)
 
         grid = QGridLayout()
@@ -66,7 +67,7 @@ class ProgressDialog(QDialog):
         names = [("total", "Total"), ("completed", "Completed"), ("successful", "Successful"),
                  ("skipped", "Held / skipped"), ("corrupted", "Corrupted")]
         for col, (key, caption) in enumerate(names):
-            grid.addWidget(QLabel(caption), 0, col)
+            grid.addWidget(QLabel(tr(caption)), 0, col)
             value = QLabel("0")
             value.setStyleSheet("font-weight: 600;")
             self._labels[key] = value
@@ -78,14 +79,14 @@ class ProgressDialog(QDialog):
         self.log.setFont(mono)
         self.log.setStyleSheet("background:#0B1F44; color:#E6EEFF; border-radius:8px; padding:8px;")
 
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.setEnabled(False)
         self.close_btn.clicked.connect(self.accept)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn = QPushButton(tr("Cancel"))
         self.cancel_btn.setProperty("secondary", True)
-        self.cancel_btn.setToolTip("Stop after the current file. Finished work is kept.")
+        self.cancel_btn.setToolTip(tr("Stop after the current file. Finished work is kept."))
         self.cancel_btn.clicked.connect(self.cancel)
         buttons.addWidget(self.cancel_btn)
         buttons.addWidget(self.close_btn)
@@ -113,14 +114,14 @@ class ProgressDialog(QDialog):
         return result
 
     def _ok(self, result):
-        self._finish("Finished.")
+        self._finish(tr("Finished."), done=True)
         extra = self._on_done(result)
         if isinstance(extra, list):
             for line in extra:
                 self.log.appendPlainText(line)
 
     def _bad(self, message: str):
-        self._finish(f"Stopped: {message}")
+        self._finish(tr("Stopped: {msg}").format(msg=message))
         self._on_fail(message)
 
     def cancel(self):
@@ -128,25 +129,25 @@ class ProgressDialog(QDialog):
             return
         self._worker.cancel_requested = True
         self.cancel_btn.setEnabled(False)
-        self.status.setText("Cancelling after the current file...")
+        self.status.setText(tr("Cancelling after the current file..."))
 
     def _stopped(self):
-        message = "cancelled. Run the step again to continue where it stopped."
-        self._finish("Cancelled.")
+        message = tr("cancelled. Run the step again to continue where it stopped.")
+        self._finish(tr("Cancelled."))
         self._on_fail(message)
 
-    def _finish(self, text: str):
+    def _finish(self, text: str, done: bool = False):
         self._running = False
         self.cancel_btn.setEnabled(False)
         self.status.setText(text)
-        if text.startswith("Finished"):
+        if done:
             self.matrix_state.advance_to(100)
             self.matrix_state.completing = True
         self.close_btn.setEnabled(True)
         if self._problems:
-            self.log.appendPlainText(f"\n--- {len(self._problems)} file(s) not processed, and why ---")
+            self.log.appendPlainText(tr("\n--- {n} file(s) not processed, and why ---").format(n=len(self._problems)))
             for event in self._problems:
-                self.log.appendPlainText(f"* {event.item or event.message} [{event.outcome}]: "
+                self.log.appendPlainText(f"* {event.item or event.message} [{tr(event.outcome)}]: "
                                          f"{event.reason or event.message}")
 
     # --- events from the worker -----------------------------------------
@@ -168,7 +169,7 @@ class ProgressDialog(QDialog):
                 self._counts["corrupted"] += 1
         for key, label in self._labels.items():
             label.setText(str(self._counts[key]))
-        self.log.appendPlainText(f"[{event.level.upper():5}] {event.message}")
+        self.log.appendPlainText(f"[{tr(event.level.upper()):5}] {event.message}")
 
     def closeEvent(self, ev):
         if self._running:

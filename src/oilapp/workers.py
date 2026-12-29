@@ -11,6 +11,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 from . import parsecache
+from .i18n import tr
 from .progress import Event, noop
 
 
@@ -55,7 +56,7 @@ def parse_many(paths, stage: str, progress=None, cache_dir=None) -> dict:
             todo.append(p)
             continue
         out[p] = ("ok", cached)
-        emit(Event(stage, f"already parsed: {p.name}", index=len(out), total=total))
+        emit(Event(stage, tr("already parsed: {name}").format(name=p.name), index=len(out), total=total))
     if not todo:
         return out
     ctx = multiprocessing.get_context("spawn")
@@ -74,7 +75,7 @@ def parse_many(paths, stage: str, progress=None, cache_dir=None) -> dict:
                     parsecache.store(cache_dir, p, out[p][1])
             except Exception as exc:  # noqa: BLE001 - the caller decides what to do
                 out[p] = ("err", exc)
-            emit(Event(stage, f"parsed: {p.name}", index=len(out), total=total))
+            emit(Event(stage, tr("parsed: {name}").format(name=p.name), index=len(out), total=total))
     finally:
         ex.shutdown(cancel_futures=True)  # on cancel: drop the queue
     return out

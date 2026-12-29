@@ -35,6 +35,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from .asset import resolve_site
+from .i18n import tr
 from .mapping import sample_records
 from .parser import parse_file
 from .organizer import CACHE_REL
@@ -122,20 +123,20 @@ def build_cases(root: Path, progress=None):
     total = len(by_archive)
     for archive_rel in by_archive:
         if not (root / archive_rel).exists():
-            emit(Event("extract", f"error: missing archive file {archive_rel}", index=1, total=total,
+            emit(Event("extract", tr("error: missing archive file {path}").format(path=archive_rel), index=1, total=total,
                        level="error", outcome="error"))
-            raise FileNotFoundError(f"Index row points to a missing archive file: {root / archive_rel}")
+            raise FileNotFoundError(tr("Index row points to a missing archive file: {path}").format(path=root / archive_rel))
     from .workers import parse_many
 
     parsed = parse_many([root / a for a in by_archive], "extract", emit, cache_dir=root / CACHE_REL)
     for i, (archive_rel, index_rows) in enumerate(by_archive.items(), 1):
         kind, value = parsed[root / archive_rel]
         if kind == "err":
-            emit(Event("extract", f"error: {archive_rel}: {value}", index=i, total=total,
+            emit(Event("extract", tr("error: {name}: {msg}").format(name=archive_rel, msg=value), index=i, total=total,
                        level="error", outcome="error"))
             raise value
         cases, flags = value
-        emit(Event("extract", f"extracted: {archive_rel} - {len(cases)} case(s)", index=i, total=total,
+        emit(Event("extract", tr("extracted: {path} - {n} case(s)").format(path=archive_rel, n=len(cases)), index=i, total=total,
                    level="ok", outcome="extracted"))
         serial_by_lab = {str(r[col["Lab ID"]]): r for r in index_rows}
         for c in cases:
@@ -157,9 +158,9 @@ def extract(root: Path, tracker_path=None, progress=None):
     root = Path(root)
     if not (root / "Index.xlsx").exists():
         raise FileNotFoundError(
-            f"No Index.xlsx in {root}. Run step 1 (Organize Inbox) on your "
-            "PDFs first, and make sure the working folder is the one where "
-            "Organize put them.")
+            tr("No Index.xlsx in {root}. Run step 1 (Organize Inbox) on your "
+               "PDFs first, and make sure the working folder is the one where "
+               "Organize put them.").format(root=root))
     cases = build_cases(root, progress=progress)
     flags_by_lab = {c["lab_id"]: c["_flags"] for c in cases}
     write_rawdata(root / "RawData.xlsx", cases, tracker_path=tracker_path,
@@ -306,20 +307,21 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
     emit = progress or noop
 
     def merged(i, total, serial, archive_path, rep):
-        emit(Event("merge", f"merged: {serial} - new rows {rep.new_rows}, filled cells {rep.filled_cells}",
+        emit(Event("merge", tr("merged: {serial} - new rows {new}, filled cells {filled}").format(
+            serial=serial, new=rep.new_rows, filled=rep.filled_cells),
                    index=i, total=total, level="ok", outcome="merged"))
 
     batch = [(list(by_idx.values()), serial, archive_path)
              for (serial, archive_path), by_idx in groups.items()]
-    emit(Event("merge", f"Merging {len(batch)} file(s); the tracker is saved once, at the end",
+    emit(Event("merge", tr("Merging {n} file(s); the tracker is saved once, at the end").format(n=len(batch)),
                index=0, total=len(batch)))
     try:
         reports = merge_groups(tracker_copy, batch, backups_dir, progress=merged)
     except Exception as exc:  # noqa: BLE001 - reported, then re-raised
-        emit(Event("merge", f"error: nothing was saved: {exc}", level="error", outcome="error"))
+        emit(Event("merge", tr("error: nothing was saved: {msg}").format(msg=exc), level="error", outcome="error"))
         raise
     try:
-        emit(Event("merge", "Tracker saved", level="ok"))
+        emit(Event("merge", tr("Tracker saved"), level="ok"))
     except Cancelled:
         pass  # too late to cancel: the file is already saved
     return reports

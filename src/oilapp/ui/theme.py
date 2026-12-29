@@ -145,11 +145,25 @@ QToolTip {{ background: {TEXT_PRIMARY}; color: {SURFACE}; border: none; padding:
 """
 
 
-def apply(app) -> None:
-    """Apply the font and stylesheet to the whole application."""
-    from PySide6.QtGui import QFont
+def apply(app, language: str = "en") -> None:
+    """Apply the font, stylesheet and text direction to the whole application."""
+    from PySide6.QtCore import QLibraryInfo, Qt, QTranslator
+    from PySide6.QtGui import QFont, QFontDatabase
 
-    font = QFont(FONT_FAMILY)
+    from oilapp.config import ROOT
+
+    family, qss = FONT_FAMILY, QSS
+    if language == "fa":
+        for name in ("Vazirmatn-Regular.ttf", "Vazirmatn-Bold.ttf"):
+            QFontDatabase.addApplicationFont(str(ROOT / "assets" / "fonts" / name))
+        family = "Vazirmatn"
+        qss = QSS.replace(FONT_FALLBACK, "Vazirmatn, " + FONT_FALLBACK)
+        app.setLayoutDirection(Qt.RightToLeft)
+        # Qt's own buttons (OK, Cancel, Yes, No) and standard dialogs
+        translator = QTranslator(app)
+        if translator.load("qtbase_fa", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+            app.installTranslator(translator)
+    font = QFont(family)
     font.setPointSize(10)
     app.setFont(font)
-    app.setStyleSheet(QSS)
+    app.setStyleSheet(qss)

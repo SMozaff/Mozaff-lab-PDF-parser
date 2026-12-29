@@ -35,7 +35,7 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMessageBox, QMainWindow, QPushButton, QScrollArea, QSplitter,
@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from oilapp.flag_guide import describe, explain_file
+from oilapp.i18n import LANGUAGES, language, read_settings, save_setting, set_language, tr
 from oilapp.ui.widgets import FlagGuideDialog, Foldable, ScaledImage
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
@@ -79,7 +80,7 @@ def _app_root() -> Path:
 
 def _step_label(number: str, title: str, body: str) -> Foldable:
     """A foldable step explanation shown at the top of a tab."""
-    return Foldable(f"Step {number}: {title}", body)
+    return Foldable(tr("Step {number}: {title}").format(number=number, title=title), body)
 
 
 def merge_summary(reports, items, exclude_duplicates) -> list:
@@ -87,7 +88,8 @@ def merge_summary(reports, items, exclude_duplicates) -> list:
     lines = []
     for serial, _, rep in reports:
         for lab_id, column, existing, parsed in rep.contradictions:
-            lines.append(f"* {serial} Lab ID {lab_id}, {column}: kept the file's {existing!r}; PDF says {parsed!r}.")
+            lines.append(tr("* {serial} Lab ID {lab_id}, {column}: kept the file's {existing}; PDF says {parsed}.").format(
+                serial=serial, lab_id=lab_id, column=column, existing=repr(existing), parsed=repr(parsed)))
         for lab_id, flags in rep.flags.items():
             for flag in sorted(set(flags)):
                 if flag.startswith("ASSET_"):
@@ -95,10 +97,10 @@ def merge_summary(reports, items, exclude_duplicates) -> list:
     duplicates = sum(1 for it in items if it.is_duplicate and (exclude_duplicates or not it.selected))
     unticked = sum(1 for it in items if not it.is_duplicate and not it.selected and not it.is_history)
     if duplicates:
-        lines.append(f"* {duplicates} duplicate row(s) not used.")
+        lines.append(tr("* {n} duplicate row(s) not used.").format(n=duplicates))
     if unticked:
-        lines.append(f"* {unticked} current sample(s) not ticked.")
-    return ["--- Notes on this merge ---"] + lines if lines else []
+        lines.append(tr("* {n} current sample(s) not ticked.").format(n=unticked))
+    return [tr("--- Notes on this merge ---")] + lines if lines else []
 
 
 class OrganizeTab(QWidget):
@@ -109,17 +111,17 @@ class OrganizeTab(QWidget):
         self.root_edit = root_edit
         self.log = QTextEdit(readOnly=True)
 
-        pick_files = QPushButton("Add PDF files...")
+        pick_files = QPushButton(tr("Add PDF files..."))
         pick_files.setIcon(icons.import_pdf())
         pick_files.clicked.connect(self.pick_files)
-        pick_zip = QPushButton("Add a zip of PDFs...")
+        pick_zip = QPushButton(tr("Add a zip of PDFs..."))
         pick_zip.setProperty("secondary", True)
         pick_zip.clicked.connect(self.pick_zip)
-        pick_folder = QPushButton("Add a folder of PDFs...")
+        pick_folder = QPushButton(tr("Add a folder of PDFs..."))
         pick_folder.setProperty("secondary", True)
         pick_folder.clicked.connect(self.pick_folder)
 
-        run = QPushButton("1. Organize Inbox")
+        run = QPushButton(tr("1. Organize Inbox"))
         run.setIcon(icons.extract_data())
         run.clicked.connect(self.run_organize)
 
@@ -129,23 +131,23 @@ class OrganizeTab(QWidget):
 
         lay = QVBoxLayout(self)
         lay.addWidget(_step_label(
-            "1", "Pick your source PDFs, then Organize",
-            "Choose the PDF files you want to import: individual files, a "
+            "1", tr("Pick your source PDFs, then Organize"),
+            tr("Choose the PDF files you want to import: individual files, a "
             "zip containing a batch of them, or a whole folder. They are "
             "copied into this app's <b>Inbox</b> and, once you click "
             "\u201cOrganize Inbox\u201d, each one is checked, given a serial "
             "number, and moved into <b>Archive</b>. A file already seen "
             "before (same content) is skipped as a duplicate. Nothing is "
             "written to any Excel output yet \u2014 this step only sorts "
-            "files. When this is done, open the <b>Review</b> tab."))
+            "files. When this is done, open the <b>Review</b> tab.")))
         lay.addLayout(pick_row)
         lay.addWidget(run)
-        again = QPushButton("Start over...")
+        again = QPushButton(tr("Start over..."))
         again.setProperty("secondary", True)
-        again.setToolTip("Move all archived PDFs back to Inbox so they can be organized again.")
+        again.setToolTip(tr("Move all archived PDFs back to Inbox so they can be organized again."))
         again.clicked.connect(self.start_over)
         lay.addWidget(again)
-        lay.addWidget(QLabel("What happened:"))
+        lay.addWidget(QLabel(tr("What happened:")))
         lay.addWidget(self.log)
 
     def root(self) -> Path:
@@ -155,30 +157,30 @@ class OrganizeTab(QWidget):
         from oilapp.ui.progress_dialog import ProgressDialog
 
         root = self.root()
-        ProgressDialog("Add PDF files", self, getattr(self.window(), "matrix_state", None)).run(
+        ProgressDialog(tr("Add PDF files"), self, getattr(self.window(), "matrix_state", None)).run(
             lambda emit: intake_sources(root, sources, progress=emit),
             self._report_intake,
-            lambda msg: self.log.append(f"STOPPED: {msg}"),
+            lambda msg: self.log.append(tr("STOPPED: {msg}").format(msg=msg)),
         )
 
     def _report_intake(self, result):
         for p in result.placed:
-            self.log.append(f"[added] {p.name}")
+            self.log.append(tr("[added] {name}").format(name=p.name))
         for name, reason in result.skipped:
-            self.log.append(f"[skipped] {name}: {reason}")
+            self.log.append(tr("[skipped] {name}: {reason}").format(name=name, reason=reason))
 
     def pick_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Pick PDF files", "", "PDF files (*.pdf)")
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("Pick PDF files"), "", tr("PDF files (*.pdf)"))
         if paths:
             self._intake(paths)
 
     def pick_zip(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Pick a zip of PDFs", "", "Zip files (*.zip)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Pick a zip of PDFs"), "", tr("Zip files (*.zip)"))
         if path:
             self._intake([path])
 
     def pick_folder(self):
-        path = QFileDialog.getExistingDirectory(self, "Pick a folder of PDFs")
+        path = QFileDialog.getExistingDirectory(self, tr("Pick a folder of PDFs"))
         if path:
             self._intake([path])
 
@@ -186,42 +188,42 @@ class OrganizeTab(QWidget):
         from oilapp.ui.progress_dialog import ProgressDialog
 
         root = self.root()
-        ProgressDialog("Organize Inbox", self, getattr(self.window(), "matrix_state", None)).run(
+        ProgressDialog(tr("Organize Inbox"), self, getattr(self.window(), "matrix_state", None)).run(
             lambda emit: organize(root, progress=emit),
             self._organize_done,
-            lambda msg: self.log.append(f"STOPPED: {msg}"),
+            lambda msg: self.log.append(tr("STOPPED: {msg}").format(msg=msg)),
         )
 
     def start_over(self):
         answer = QMessageBox.question(
-            self, "Start over",
-            "Move every archived PDF back to Inbox and reset the file index?\n\n"
-            "The old index is kept under a new name. Excel output files are not changed.",
+            self, tr("Start over"),
+            tr("Move every archived PDF back to Inbox and reset the file index?\n\n"
+               "The old index is kept under a new name. Excel output files are not changed."),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
         try:
             names = start_over(self.root())
         except Exception as exc:  # noqa: BLE001
-            self.log.append(f"STOPPED: {exc}")
+            self.log.append(tr("STOPPED: {msg}").format(msg=exc))
             return
-        self.log.append(f"Start over: {len(names)} PDF(s) are back in Inbox. Click Organize Inbox.")
+        self.log.append(tr("Start over: {n} PDF(s) are back in Inbox. Click Organize Inbox.").format(n=len(names)))
         self.started_over.emit()
 
     def _log_problems(self, results):
         problems = [r for r in results if r.action != "moved"]
         if problems:
-            self.log.append(f"\n--- {len(problems)} file(s) not processed, and why ---")
+            self.log.append(tr("\n--- {n} file(s) not processed, and why ---").format(n=len(problems)))
             for r in problems:
-                self.log.append(f"* {r.name} [{r.action}]: {explain_file(r.action, r.detail)}")
+                self.log.append(f"* {r.name} [{tr(r.action)}]: {explain_file(r.action, r.detail)}")
 
     def _organize_done(self, results):
         if not results:
-            self.log.append("Inbox is empty. Add some PDF files above, then click Organize Inbox again.")
+            self.log.append(tr("Inbox is empty. Add some PDF files above, then click Organize Inbox again."))
         for r in results:
             extra = f" {r.serial} -> {r.archive_path}" if r.serial else ""
-            flags = f" flags: {', '.join(r.flags)}" if r.flags else ""
-            self.log.append(f"[{r.action}] {r.name}: {r.detail}{extra}{flags}")
+            flags = tr(" flags: {flags}").format(flags=", ".join(r.flags)) if r.flags else ""
+            self.log.append(f"[{tr(r.action)}] {r.name}: {r.detail}{extra}{flags}")
         self._log_problems(results)
 
 
@@ -240,48 +242,47 @@ class ReviewTab(QWidget):
         # "one tracker forever" design).
         self.tracker_edit = QLineEdit()
         self.tracker_edit.setReadOnly(True)
-        self.tracker_edit.setPlaceholderText("No output file chosen yet \u2014 use the buttons on the right")
-        self.new_output_btn = QPushButton("New file...")
+        self.tracker_edit.setPlaceholderText(tr("No output file chosen yet \u2014 use the buttons on the right"))
+        self.new_output_btn = QPushButton(tr("New file..."))
         self.new_output_btn.clicked.connect(self.pick_new_output)
-        self.existing_output_btn = QPushButton("Existing file...")
+        self.existing_output_btn = QPushButton(tr("Existing file..."))
         self.existing_output_btn.clicked.connect(self.pick_existing_output)
 
         # Settings-level, not part of the per-run flow: which file's
         # structure "New file" copies from. Defaults to the bundled real
         # tracker; override persists via Memory.schema_source until changed
         # again (decision for the user, 2026-12-19).
-        self.schema_source_btn = QPushButton("Change schema source...")
-        self.schema_source_btn.setToolTip(
-            "Advanced: which file's sheet/table layout 'New file' copies "
+        self.schema_source_btn = QPushButton(tr("Change schema source..."))
+        self.schema_source_btn.setToolTip(tr("Advanced: which file's sheet/table layout 'New file' copies "
             "when creating a fresh output. Defaults to the built-in tracker "
             "schema; only change this if you have a different, reshaped "
-            "template to use instead.")
+            "template to use instead."))
         self.schema_source_btn.clicked.connect(self.pick_schema_source)
 
-        build = QPushButton("2. Build review")
+        build = QPushButton(tr("2. Build review"))
         build.setIcon(icons.validate())
         build.clicked.connect(self.build)
 
         self.filter = QComboBox()
-        self.filter.addItems(["All flags", "Only flagged", "History only", "Not in tracker"])
+        self.filter.addItems([tr("All flags"), tr("Only flagged"), tr("History only"), tr("Not in tracker")])
         self.filter.currentIndexChanged.connect(self.refresh_table)
-        select_all = QPushButton("Select all shown")
+        select_all = QPushButton(tr("Select all shown"))
         select_all.clicked.connect(lambda: self.set_all_shown(True))
-        select_none = QPushButton("Select none")
+        select_none = QPushButton(tr("Select none"))
         select_none.clicked.connect(lambda: self.set_all_shown(False))
-        self.exclude_dups = QCheckBox("Exclude all duplicates")
+        self.exclude_dups = QCheckBox(tr("Exclude all duplicates"))
         self.exclude_dups.setChecked(True)
         self.exclude_dups.toggled.connect(self.toggle_duplicates)
-        edit_btn = QPushButton("Edit field...")
+        edit_btn = QPushButton(tr("Edit field..."))
         edit_btn.clicked.connect(self.edit_field)
-        text_btn = QPushButton("Resolve text...")
+        text_btn = QPushButton(tr("Resolve text..."))
         text_btn.clicked.connect(self.resolve_text)
-        merge_btn = QPushButton("4. Merge selected into output")
+        merge_btn = QPushButton(tr("4. Merge selected into output"))
         merge_btn.setIcon(icons.export_excel())
         merge_btn.clicked.connect(self.merge)
 
         tracker_row = QHBoxLayout()
-        tracker_row.addWidget(QLabel("Output file:"))
+        tracker_row.addWidget(QLabel(tr("Output file:")))
         tracker_row.addWidget(self.tracker_edit)
         tracker_row.addWidget(self.new_output_btn)
         tracker_row.addWidget(self.existing_output_btn)
@@ -292,7 +293,7 @@ class ReviewTab(QWidget):
             top.addWidget(w)
         top.addStretch(1)
         tools = QHBoxLayout()
-        guide_btn = QPushButton("Flag guide (F1)")
+        guide_btn = QPushButton(tr("Flag guide (F1)"))
         guide_btn.setProperty("secondary", True)
         guide_btn.clicked.connect(lambda: FlagGuideDialog(self.window()).exec())
         for w in (select_all, select_none, edit_btn, text_btn, guide_btn):
@@ -300,10 +301,10 @@ class ReviewTab(QWidget):
         tools.addStretch(1)
 
         self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.setHorizontalHeaderLabels([tr(c) for c in COLUMNS])
         self.table.itemSelectionChanged.connect(self.show_preview)
 
-        self.preview = ScaledImage("Select a row to preview its PDF page.", fit_width=True)
+        self.preview = ScaledImage(tr("Select a row to preview its PDF page."), fit_width=True)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.preview)
@@ -317,8 +318,8 @@ class ReviewTab(QWidget):
 
         lay = QVBoxLayout(self)
         lay.addWidget(_step_label(
-            "2-4", "Choose output, review, and merge",
-            "First choose where the results go: <b>New file</b> creates a "
+            "2-4", tr("Choose output, review, and merge"),
+            tr("First choose where the results go: <b>New file</b> creates a "
             "fresh Excel file with the exact same layout as the real "
             "tracker, at a location you pick. <b>Existing file</b> lets you "
             "point at any file already in that format \u2014 a file from an "
@@ -337,7 +338,7 @@ class ReviewTab(QWidget):
             "\u201cMerge selected into output\u201d. This only fills blank cells "
             "or adds new rows \u2014 it never overwrites a cell that already "
             "has a different value; those are reported instead, never "
-            "silently changed."))
+            "silently changed.")))
         lay.addLayout(tracker_row)
         lay.addLayout(top)
         lay.addLayout(tools)
@@ -377,7 +378,7 @@ class ReviewTab(QWidget):
         """Create a brand-new output file with the real schema (derived from
         the bundled tracker, or the user's own schema-source override) at a
         path the user picks, then use it as the output for this session."""
-        path, _ = QFileDialog.getSaveFileName(self, "Create new output file", "", "Excel (*.xlsx)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Create new output file"), "", tr("Excel (*.xlsx)"))
         if not path:
             return
         if not path.lower().endswith(".xlsx"):
@@ -390,46 +391,46 @@ class ReviewTab(QWidget):
             # Never leave the previous file selected: a merge would go into it.
             self.tracker_edit.clear()
             self.reset_review()
-            self.result.append(f"STOPPED (new file): {exc}\nNo output file is selected now. "
-                               "Choose a different name.")
+            self.result.append(tr("STOPPED (new file): {msg}\nNo output file is selected now. "
+                                  "Choose a different name.").format(msg=exc))
             return
         self.reset_review()
         self.tracker_edit.setText(path)
         mem.set_tracker_path(path)
-        self.result.append(f"New output file created: {path}")
+        self.result.append(tr("New output file created: {path}").format(path=path))
 
     def pick_existing_output(self):
         """Point at any already-existing output file -- a prior run's file,
         or the real hand-maintained tracker -- to merge into."""
-        path, _ = QFileDialog.getOpenFileName(self, "Existing output file (.xlsx)", "", "Excel (*.xlsx)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Existing output file (.xlsx)"), "", tr("Excel (*.xlsx)"))
         if path:
             self.tracker_edit.setText(path)
             Memory(self.root()).set_tracker_path(path)
             self.reset_review()
-            self.result.append(f"Output file set: {path}")
+            self.result.append(tr("Output file set: {path}").format(path=path))
 
     def pick_schema_source(self):
         """Settings-level: change which file's structure 'New file' copies
         from, persisted until changed again. Does not affect any output
         file already created or chosen."""
         path, _ = QFileDialog.getOpenFileName(
-            self, "Schema source for new output files (.xlsx)", "", "Excel (*.xlsx)")
+            self, tr("Schema source for new output files (.xlsx)"), "", tr("Excel (*.xlsx)"))
         if path:
             Memory(self.root()).set_schema_source(path)
-            self.result.append(f"Schema source for new files set to: {path}")
+            self.result.append(tr("Schema source for new files set to: {path}").format(path=path))
 
     def build(self):
         root = self.root()
         if not self.tracker_edit.text():
-            self.result.append("Choose an output file first (\u201cNew file...\u201d or \u201cExisting file...\u201d above).")
+            self.result.append(tr("Choose an output file first (\u201cNew file...\u201d or \u201cExisting file...\u201d above)."))
             return
         tracker = Path(self.tracker_edit.text())
         from oilapp.ui.progress_dialog import ProgressDialog
 
-        ProgressDialog("Build review", self, getattr(self.window(), "matrix_state", None)).run(
+        ProgressDialog(tr("Build review"), self, getattr(self.window(), "matrix_state", None)).run(
             lambda emit: extract(root, tracker_path=tracker, progress=emit),
             lambda cases: self._build_done(cases, root, tracker),
-            lambda msg: self.result.append(f"STOPPED: {msg}"),
+            lambda msg: self.result.append(tr("STOPPED: {msg}").format(msg=msg)),
         )
 
     def _build_done(self, cases, root, tracker):
@@ -438,21 +439,21 @@ class ReviewTab(QWidget):
             self.memory = Memory(root)
             self.items = build_items(self.cases, tracker_path=tracker, memory=self.memory)
         except Exception as exc:  # noqa: BLE001
-            self.result.append(f"STOPPED: {exc}\n{traceback.format_exc(limit=2)}")
+            self.result.append(tr("STOPPED: {msg}").format(msg=exc) + "\n" + traceback.format_exc(limit=2))
             return
         duplicates = sum(it.is_duplicate for it in self.items)
-        self.result.append(f"Built review: {len(self.items)} sample rows from {len(self.cases)} cases, "
-                           f"{duplicates} duplicate(s) flagged.")
+        self.result.append(tr("Built review: {rows} sample rows from {cases} cases, {duplicates} duplicate(s) flagged.").format(
+            rows=len(self.items), cases=len(self.cases), duplicates=duplicates))
         self.refresh_table()
 
     def _shown(self):
-        mode = self.filter.currentText()
+        mode = self.filter.currentIndex()
         for it in self.items:
-            if mode == "Only flagged" and not it.flags:
+            if mode == 1 and not it.flags:
                 continue
-            if mode == "History only" and not it.is_history:
+            if mode == 2 and not it.is_history:
                 continue
-            if mode == "Not in tracker" and it.already_in_tracker:
+            if mode == 3 and it.already_in_tracker:
                 continue
             yield it
 
@@ -467,9 +468,9 @@ class ReviewTab(QWidget):
             if it.is_duplicate and self.exclude_dups.isChecked():
                 use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
             self.table.setItem(r, 0, use)
-            kind = "history" if it.is_history else "current"
+            kind = tr("history") if it.is_history else tr("current")
             overrides_text = ", ".join(f"{k}={v}" for k, v in it.overrides.items())
-            cells = [it.lab_id, kind, "yes" if it.already_in_tracker else "no",
+            cells = [it.lab_id, kind, tr("yes") if it.already_in_tracker else tr("no"),
                      ", ".join(it.flags), overrides_text]
             for c, text in enumerate(cells, start=1):
                 cell = QTableWidgetItem(str(text))
@@ -503,7 +504,7 @@ class ReviewTab(QWidget):
         try:
             png = render_page(self.root(), it.archive_path, it.page)
         except Exception as exc:  # noqa: BLE001
-            self.preview.setText(f"Preview failed: {exc}")
+            self.preview.setText(tr("Preview failed: {msg}").format(msg=exc))
             return
         pix = QPixmap()
         pix.loadFromData(png, "PNG")
@@ -515,19 +516,19 @@ class ReviewTab(QWidget):
         via apply_overrides -- never written anywhere until Merge runs)."""
         rows = self.table.selectionModel().selectedRows()
         if not rows:
-            self.result.append("Select a row first.")
+            self.result.append(tr("Select a row first."))
             return
         it = self._row_items[rows[0].row()]
         case = self.cases[it.case_index]
         field, ok = QInputDialog.getItem(
-            self, "Edit field", "Field to correct:", EDITABLE_FIELDS, 0, False)
+            self, tr("Edit field"), tr("Field to correct:"), EDITABLE_FIELDS, 0, False)
         if not ok:
             return
         current = str(it.overrides.get(field, case.get(field) or ""))
-        value, ok = QInputDialog.getText(self, "Edit field", f"{field}:", text=current)
+        value, ok = QInputDialog.getText(self, tr("Edit field"), f"{field}:", text=current)
         if ok:
             it.overrides[field] = value
-            self.result.append(f"{it.lab_id}: override {field} = {value!r} (applies on Merge)")
+            self.result.append(tr("{lab_id}: override {field} = {value} (applies on Merge)").format(lab_id=it.lab_id, field=field, value=repr(value)))
             self.refresh_table()
 
     def resolve_text(self):
@@ -543,52 +544,53 @@ class ReviewTab(QWidget):
         resolved by this action."""
         rows = self.table.selectionModel().selectedRows()
         if not rows:
-            self.result.append("Select a row first.")
+            self.result.append(tr("Select a row first."))
             return
         it = self._row_items[rows[0].row()]
         if not it.needs_text:
-            self.result.append(f"{it.lab_id} has no UNMAPPED_GLYPH flag.")
+            self.result.append(tr("{lab_id} has no UNMAPPED_GLYPH flag.").format(lab_id=it.lab_id))
             return
         case = self.cases[it.case_index]
         field, ok = QInputDialog.getItem(
-            self, "Resolve text", "Field the unmapped text is in:", EDITABLE_FIELDS, 0, False)
+            self, tr("Resolve text"), tr("Field the unmapped text is in:"), EDITABLE_FIELDS, 0, False)
         if not ok:
             return
         current = str(it.overrides.get(field, case.get(field) or ""))
-        value, ok = QInputDialog.getText(self, "Resolve text", f"Correct text for {field}:", text=current)
+        value, ok = QInputDialog.getText(self, tr("Resolve text"), tr("Correct text for {field}:").format(field=field), text=current)
         if ok:
             it.overrides[field] = value
             self.result.append(
-                f"{it.lab_id}: typed correction for {field} (this case only -- "
-                "not saved to memory; see Resolve text's tooltip)")
+                tr("{lab_id}: typed correction for {field} (this case only, not saved to memory)").format(
+                    lab_id=it.lab_id, field=field))
             self.refresh_table()
 
     def merge(self):
         self._sync_checks()
         tracker = Path(self.tracker_edit.text()) if self.tracker_edit.text() else None
         if tracker is None or not tracker.exists():
-            self.result.append("Choose an output file first.")
+            self.result.append(tr("Choose an output file first."))
             return
         from oilapp.ui.progress_dialog import ProgressDialog
 
         items, cases, memory = self.items, self.cases, self.memory
         backups = self.root() / "Backups"
         exclude = self.exclude_dups.isChecked()
-        ProgressDialog("Parse and merge", self, getattr(self.window(), "matrix_state", None)).run(
+        ProgressDialog(tr("Parse and merge"), self, getattr(self.window(), "matrix_state", None)).run(
             lambda emit: merge_items(items, cases, tracker, backups, memory=memory, progress=emit,
                                      exclude_duplicates=exclude),
             lambda reports: self._merge_done(reports, items, exclude),
-            lambda msg: self.result.append(f"MERGE STOPPED: {msg}"),
+            lambda msg: self.result.append(tr("MERGE STOPPED: {msg}").format(msg=msg)),
         )
 
     def _merge_done(self, reports, items=(), exclude=True):
         for serial, archive_path, rep in reports:
             self.result.append(
-                f"{serial} ({archive_path}): new rows {rep.new_rows}, filled cells {rep.filled_cells}, "
-                f"contradictions {len(rep.contradictions)}, history skipped {len(rep.history_skipped)}, "
-                f"history new {len(rep.history_new)}")
+                tr("{serial} ({path}): new rows {new}, filled cells {filled}, contradictions {contra}, "
+                   "history skipped {skipped}, history new {history}").format(
+                    serial=serial, path=archive_path, new=rep.new_rows, filled=rep.filled_cells,
+                    contra=len(rep.contradictions), skipped=len(rep.history_skipped), history=len(rep.history_new)))
         if not reports:
-            self.result.append("Nothing selected to merge.")
+            self.result.append(tr("Nothing selected to merge."))
         summary = merge_summary(reports, items, exclude)
         for line in summary:
             self.result.append(line)
@@ -611,28 +613,36 @@ class MainWindow(QMainWindow):
         # Shared across sections: the matrix shows the whole process.
         self.matrix_state = MatrixState()
         self.setWindowTitle(APP_NAME)
-        help_menu = self.menuBar().addMenu("Help")
-        about_action = QAction(f"About {APP_NAME}", self)
+        help_menu = self.menuBar().addMenu(tr("Help"))
+        about_action = QAction(tr("About {app}").format(app=APP_NAME), self)
         about_action.triggered.connect(self.show_about)
-        guide_action = QAction("Flag guide", self)
+        guide_action = QAction(tr("Flag guide"), self)
         guide_action.setShortcut("F1")
         guide_action.triggered.connect(lambda: FlagGuideDialog(self).exec())
         help_menu.addAction(guide_action)
         help_menu.addAction(about_action)
+        lang_menu = self.menuBar().addMenu("Language / \u0632\u0628\u0627\u0646")
+        group = QActionGroup(self)
+        for code, name in LANGUAGES.items():
+            action = QAction(name, self, checkable=True)
+            action.setChecked(code == language())
+            action.triggered.connect(lambda _checked, c=code: self.choose_language(c))
+            group.addAction(action)
+            lang_menu.addAction(action)
         self.root_edit = QLineEdit(str(_app_root()))
         self.root_edit.setReadOnly(True)
-        pick = QPushButton("Change folder...")
+        pick = QPushButton(tr("Change folder..."))
         pick.clicked.connect(self.pick_root)
         head = QHBoxLayout()
-        head.addWidget(QLabel("Working folder:"))
+        head.addWidget(QLabel(tr("Working folder:")))
         head.addWidget(self.root_edit)
         head.addWidget(pick)
         intro = Foldable(
-            "How this app works",
-            "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
+            tr("How this app works"),
+            tr("Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
             "Archive, then <b>2-4. Review</b> checks and merges them into "
             "the tracker. The working folder is where Inbox/Archive/config "
-            "live \u2014 it defaults to the folder this app is in."
+            "live \u2014 it defaults to the folder this app is in."),
         )
         tabs = QTabWidget()
         tabs.setObjectName("sections")
@@ -641,8 +651,8 @@ class MainWindow(QMainWindow):
         self.review = ReviewTab(self.root_edit)
         organize_tab = OrganizeTab(self.root_edit)
         organize_tab.started_over.connect(self.review.reset_review)
-        tabs.addTab(_scrollable(organize_tab), "1. Organize")
-        tabs.addTab(_scrollable(self.review), "2-4. Review && Merge")
+        tabs.addTab(_scrollable(organize_tab), tr("1. Organize"))
+        tabs.addTab(_scrollable(self.review), tr("2-4. Review && Merge"))
         central = QWidget()
         lay = QVBoxLayout(central)
         lay.addWidget(intro)
@@ -655,8 +665,18 @@ class MainWindow(QMainWindow):
         from oilapp.ui.about import AboutDialog
         AboutDialog(self).exec()
 
+    def choose_language(self, code: str):
+        save_setting(_first_run_marker(), "language", code)
+        if code != language():
+            # said in the language being switched to as well, so it can be read
+            QMessageBox.information(
+                self, "Language / \u0632\u0628\u0627\u0646",
+                "Restart the app to apply.\n\u0628\u0631\u0627\u06cc \u0627\u0639\u0645\u0627\u0644\u060c "
+                "\u0628\u0631\u0646\u0627\u0645\u0647 \u0631\u0627 \u062f\u0648\u0628\u0627\u0631\u0647 "
+                "\u0627\u062c\u0631\u0627 \u06a9\u0646\u06cc\u062f.")
+
     def pick_root(self):
-        path = QFileDialog.getExistingDirectory(self, "OilApp folder", self.root_edit.text())
+        path = QFileDialog.getExistingDirectory(self, tr("OilApp folder"), self.root_edit.text())
         if path:
             self.root_edit.setText(path)
 
@@ -698,12 +718,12 @@ class SplashWindow(QWidget):
         img = ScaledImage()
         img.set_image(pixmap)
         lay.addWidget(img, 1)
-        self.status = QLabel("Loading...")
+        self.status = QLabel(tr("Loading..."))
         self.status.setAlignment(Qt.AlignCenter)
         self.status.setWordWrap(True)
         self.status.setStyleSheet("color:#d8fba3; padding:8px;")
         lay.addWidget(self.status)
-        self.start_btn = QPushButton("Start")
+        self.start_btn = QPushButton(tr("Start"))
         self.start_btn.setEnabled(False)  # until loading and the minimum time are done
         self.start_btn.setDefault(True)
         self.start_btn.setAutoDefault(True)  # Enter works too
@@ -735,7 +755,7 @@ class SplashWindow(QWidget):
 
     def _refresh(self):
         if self.can_close():
-            self.status.setText(f"Ready. Click Start to open {APP_NAME}.")
+            self.status.setText(tr("Ready. Click Start to open {app}.").format(app=APP_NAME))
             self.start_btn.setEnabled(True)
             self.start_btn.setFocus()
 
@@ -752,13 +772,11 @@ def _first_run_marker() -> Path:
 
 
 def _is_first_run() -> bool:
-    return not _first_run_marker().exists()
+    return not read_settings(_first_run_marker()).get("first_run_done")
 
 
 def _mark_first_run_done():
-    marker = _first_run_marker()
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text('{"first_run_done": true}\n', encoding="utf-8")
+    save_setting(_first_run_marker(), "first_run_done", True)
 
 
 def _show_main_window(win):
@@ -779,7 +797,8 @@ def main():
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    theme.apply(app)
+    set_language(read_settings(_first_run_marker()).get("language", "en"))
+    theme.apply(app, language())
     icon_path = ROOT / "assets" / "icon.png"
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))

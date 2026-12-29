@@ -1,5 +1,6 @@
 """Small reusable widgets: foldable text, scaling image, flag guide dialog."""
 from PySide6.QtCore import Qt
+from oilapp.i18n import tr
 from PySide6.QtWidgets import (
     QDialog, QLabel, QLineEdit, QPushButton, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
@@ -68,16 +69,16 @@ class FlagGuideDialog(QDialog):
         from oilapp.flag_guide import search_markdown
 
         super().__init__(parent)
-        self.setWindowTitle("Flag guide")
+        self.setWindowTitle(tr("Flag guide"))
         self.setSizeGripEnabled(True)
         self.resize(720, 640)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search flags, e.g. date, duplicate, asset")
+        self.search.setPlaceholderText(tr("Search flags, e.g. date, duplicate, asset"))
         self.search.setClearButtonEnabled(True)
         self.view = QTextBrowser()
         self.search.textChanged.connect(lambda text: self.view.setMarkdown(search_markdown(text)))
         self.view.setMarkdown(search_markdown(""))
-        close = QPushButton("Close")
+        close = QPushButton(tr("Close"))
         close.clicked.connect(self.accept)
         close.setAutoDefault(False)  # Enter in the search box must not close the guide
         lay = QVBoxLayout(self)
