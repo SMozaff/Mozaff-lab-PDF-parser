@@ -182,11 +182,12 @@ class ReviewItem:
     is_duplicate: bool = False
 
 
-def mark_duplicates(items, cases) -> None:
+def mark_duplicates(items, cases, fresh_output: bool = False) -> None:
     """Flag every repeat, checking both the file index and the Lab IDs.
 
     - DUPLICATE_FILE_IN_INDEX: Index.xlsx marked this file's current sample as
-      a Lab ID that an earlier file already holds.
+      a Lab ID that an earlier file already holds. Not applied when the output
+      file is empty (fresh_output): a new file starts with no history.
     - DUPLICATE_ID_IN_BATCH: the same Lab ID appears more than once here. One
       copy stays the original: a current sample before an older-sample copy,
       then the earliest file.
@@ -194,7 +195,7 @@ def mark_duplicates(items, cases) -> None:
       as a duplicate: the row stays usable so its blank cells get filled.
     """
     def indexed(it):
-        return not it.is_history and bool(cases[it.case_index].get("_index_duplicate"))
+        return not fresh_output and not it.is_history and bool(cases[it.case_index].get("_index_duplicate"))
 
     original = {}
     for it in sorted(items, key=lambda i: (indexed(i), i.is_history)):
@@ -244,7 +245,7 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
                 page=int(c.get("start") or 1),
                 archive_path=c.get("_archive_path") or "",
             ))
-    mark_duplicates(items, cases)
+    mark_duplicates(items, cases, fresh_output=bool(tracker_path) and not known)
     return items
 
 

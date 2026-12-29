@@ -38,7 +38,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSplitter,
+    QLabel, QLineEdit, QMessageBox, QMainWindow, QPushButton, QScrollArea, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -47,7 +47,7 @@ from oilapp.ui.widgets import FlagGuideDialog, Foldable, ScaledImage
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
-from oilapp.organizer import organize
+from oilapp.organizer import organize, start_over
 from oilapp.review import Memory, build_items, extract, merge_items, render_page
 from oilapp.tracker import derive_blank_template
 
@@ -102,6 +102,8 @@ def merge_summary(reports, items, exclude_duplicates) -> list:
 
 
 class OrganizeTab(QWidget):
+    started_over = Signal()
+
     def __init__(self, root_edit: QLineEdit):
         super().__init__()
         self.root_edit = root_edit
@@ -138,6 +140,11 @@ class OrganizeTab(QWidget):
             "files. When this is done, open the <b>Review</b> tab."))
         lay.addLayout(pick_row)
         lay.addWidget(run)
+        again = QPushButton("Start over...")
+        again.setProperty("secondary", True)
+        again.setToolTip("Move all archived PDFs back to Inbox so they can be organized again.")
+        again.clicked.connect(self.start_over)
+        lay.addWidget(again)
         lay.addWidget(QLabel("What happened:"))
         lay.addWidget(self.log)
 
@@ -184,6 +191,22 @@ class OrganizeTab(QWidget):
             self._organize_done,
             lambda msg: self.log.append(f"STOPPED: {msg}"),
         )
+
+    def start_over(self):
+        answer = QMessageBox.question(
+            self, "Start over",
+            "Move every archived PDF back to Inbox and reset the file index?\n\n"
+            "The old index is kept under a new name. Excel output files are not changed.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            names = start_over(self.root())
+        except Exception as exc:  # noqa: BLE001
+            self.log.append(f"STOPPED: {exc}")
+            return
+        self.log.append(f"Start over: {len(names)} PDF(s) are back in Inbox. Click Organize Inbox.")
+        self.started_over.emit()
 
     def _log_problems(self, results):
         problems = [r for r in results if r.action != "moved"]
@@ -345,6 +368,11 @@ class ReviewTab(QWidget):
         if path:
             self.tracker_edit.setText(str(path))
 
+    def reset_review(self):
+        """The rows shown belong to one output file; drop them when it changes."""
+        self.items, self.cases = [], []
+        self.refresh_table()
+
     def pick_new_output(self):
         """Create a brand-new output file with the real schema (derived from
         the bundled tracker, or the user's own schema-source override) at a
@@ -359,8 +387,13 @@ class ReviewTab(QWidget):
         try:
             derive_blank_template(source, Path(path))
         except Exception as exc:  # noqa: BLE001
-            self.result.append(f"STOPPED (new file): {exc}")
+            # Never leave the previous file selected: a merge would go into it.
+            self.tracker_edit.clear()
+            self.reset_review()
+            self.result.append(f"STOPPED (new file): {exc}\nNo output file is selected now. "
+                               "Choose a different name.")
             return
+        self.reset_review()
         self.tracker_edit.setText(path)
         mem.set_tracker_path(path)
         self.result.append(f"New output file created: {path}")
@@ -372,6 +405,7 @@ class ReviewTab(QWidget):
         if path:
             self.tracker_edit.setText(path)
             Memory(self.root()).set_tracker_path(path)
+            self.reset_review()
             self.result.append(f"Output file set: {path}")
 
     def pick_schema_source(self):
@@ -605,7 +639,9 @@ class MainWindow(QMainWindow):
         tabs.tabBar().setExpanding(False)
         tabs.tabBar().setCursor(Qt.PointingHandCursor)
         self.review = ReviewTab(self.root_edit)
-        tabs.addTab(_scrollable(OrganizeTab(self.root_edit)), "1. Organize")
+        organize_tab = OrganizeTab(self.root_edit)
+        organize_tab.started_over.connect(self.review.reset_review)
+        tabs.addTab(_scrollable(organize_tab), "1. Organize")
         tabs.addTab(_scrollable(self.review), "2-4. Review && Merge")
         central = QWidget()
         lay = QVBoxLayout(central)

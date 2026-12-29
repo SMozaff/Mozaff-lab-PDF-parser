@@ -373,3 +373,22 @@ def test_windows_icon_is_complete():
         assert len(blob) == size and blob.startswith(b"\x89PNG") and blob[-8:-4] == b"IEND"
         sizes.add(width or 256)
     assert {16, 32, 48, 256} <= sizes
+
+
+def test_review_rows_are_dropped_when_the_output_file_changes(tmp_path, monkeypatch):
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
+
+    from oilapp.ui.main_window import ReviewTab
+
+    QApplication.instance() or QApplication([])
+    tab = ReviewTab(QLineEdit(str(tmp_path)))
+    target = str(tmp_path / "out.xlsx")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (target, ""))
+    tab.items, tab.cases = ["stale"], ["stale"]
+    tab.refresh_table = lambda: None
+    tab.pick_new_output()
+    assert tab.items == [] and tab.tracker_edit.text() == target
+    tab.pick_new_output()  # same name again: refused, and nothing stays selected
+    assert tab.tracker_edit.text() == ""

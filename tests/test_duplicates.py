@@ -61,6 +61,17 @@ def test_second_copy_is_flagged_from_index_and_ids(tmp_path):
     copies = [i for i in currents if i.is_duplicate]
     assert len(copies) == 3
     for it in copies:
+        # A new output file has no history, so only the batch itself counts.
+        assert "DUPLICATE_ID_IN_BATCH" in it.flags
+        assert "DUPLICATE_FILE_IN_INDEX" not in it.flags
+
+
+def test_file_index_is_also_checked_for_an_output_that_holds_samples(tmp_path):
+    root, out, cases, items = _setup(tmp_path)
+    merge_items(items, cases, out, root / "Backups")
+    copies = [i for i in build_items(cases, tracker_path=out) if i.is_duplicate and not i.is_history]
+    assert len(copies) == 3
+    for it in copies:
         assert {"DUPLICATE_FILE_IN_INDEX", "DUPLICATE_ID_IN_BATCH"} <= set(it.flags)
 
 

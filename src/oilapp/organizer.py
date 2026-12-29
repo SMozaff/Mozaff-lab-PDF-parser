@@ -234,3 +234,33 @@ def organize(root: Path, now=None, progress=None) -> list:
             add(FileResult(src.name, "error", f"{type(exc).__name__}: {exc}"))
 
     return results
+
+
+def start_over(root: Path, now=None) -> list:
+    """Undo Organize: move every archived PDF back to Inbox under its original
+    name and set Index.xlsx aside (renamed, never deleted), so the same files
+    can be organized again. Output files and the serial counter are not touched.
+    Returns the names now waiting in Inbox."""
+    root = Path(root)
+    now = now or datetime.datetime.now()
+    index_path = root / "Index.xlsx"
+    names = {}
+    if index_path.exists():
+        rows = load_workbook(index_path, read_only=True).active.iter_rows(values_only=True)
+        headers = list(next(rows))
+        path_col, name_col = headers.index("Archive path"), headers.index("Original file name")
+        names = {str(r[path_col]): str(r[name_col]) for r in rows if r[path_col] and r[name_col]}
+
+    inbox = root / "Inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for src in sorted((root / "Archive").rglob("*.pdf")):
+        # Path(...).name: an edited Index must not send a file outside Inbox.
+        name = Path(names.get(src.relative_to(root).as_posix(), src.name)).name
+        dest = _unique_dest(inbox, name)
+        shutil.move(str(src), str(dest))
+        moved.append(dest.name)
+    # Last, so an interrupted run can simply be repeated.
+    if index_path.exists():
+        os.replace(index_path, _unique_dest(root, f"Index_{now:%Y%m%d_%H%M%S}.xlsx"))
+    return moved
