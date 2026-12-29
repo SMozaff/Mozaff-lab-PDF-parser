@@ -1,5 +1,5 @@
 """Device information in the output tracker (user decision 2026-12-26)."""
-from oilapp.mapping import choose_asset_code, sample_records
+from oilapp.mapping import sample_records
 
 CASE = {
     "code": "SHAHDAB-11-1250-ENG", "device_model": "1250", "device_name": "Shovel",
@@ -16,18 +16,6 @@ def test_older_samples_get_machine_details_but_keep_their_own_hours():
     assert (current["SMR at sample (h)"], old["SMR at sample (h)"]) == ("200", "100")
 
 
-def test_new_machine_gets_full_pdf_code():
-    assert choose_asset_code(CASE, []) == ("SHAHDAB-11-1250-ENG", None)
-
-
-def test_other_machines_full_code_is_never_borrowed():
-    # Same unit number 11, different model: must not be matched.
-    assert choose_asset_code(CASE, ["SHAHDAB-11-465-ENG"])[0] == "SHAHDAB-11-1250-ENG"
-
-
-def test_existing_short_code_still_wins():
-    assert choose_asset_code(CASE, ["11-1250"]) == ("11-1250", None)
-
-
-def test_ambiguous_stays_blank_and_flagged():
-    assert choose_asset_code(CASE, ["11-A", "11-B"]) == ("", "ASSET_AMBIGUOUS")
+def test_every_sample_is_filed_under_the_full_pdf_code():
+    assert [r["Asset code"] for r in sample_records(CASE, serial="S", archive_path="a")] == [
+        "SHAHDAB-11-1250-ENG"] * 2

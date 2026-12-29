@@ -1,4 +1,4 @@
-"""Stage 2: RawData.xlsx (Cases, Measurements, Flags). Blueprint Sec. 6 "Extract",
+"""Stage 2: RawData.xlsx (Cases, Flags). Blueprint Sec. 6 "Extract",
 manifest output_schema.
 
 Written with openpyxl (a standard Excel library) -- this is the app's own file,
@@ -22,7 +22,8 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from .config import load_manifest
-from .mapping import OIL_SAMPLES_HEADERS, sample_records
+from .mapping import OIL_SAMPLES_HEADERS, measurement_tracker_columns, sample_records
+from .tracker import PROVENANCE
 
 _CAT = {r["label"]: r for r in load_manifest()["measurement_catalog"]["rows"]}
 
@@ -45,11 +46,6 @@ CASES_FIXED_COLUMNS = [
     "Oil capacity", "Device status", "Rating Oil", "Rating Wear", "Rating Cont.",
     "Sample status",  # always blank -- see module docstring
     "Advice (decoded)", "Observation (decoded)", "Flags",
-]
-
-MEASUREMENTS_COLUMNS = [
-    "Lab ID", "PDF Serial Number", "PDF Starting Page", "Measurement", "Method",
-    "Reported unit", "Reported value", "Section", "Highlight",  # Highlight always blank
 ]
 
 FLAGS_COLUMNS = ["Lab ID", "Flag", "Where", "Detail"]
@@ -102,102 +98,87 @@ def write_rawdata(path, cases, *, serial=None, archive_path=None, source_file=No
     wb = Workbook()
     ws_cases = wb.active
     ws_cases.title = "Cases"
-
-    # Collect every measurement label actually present across all cases, so the
-    # "Measurement (Method, Unit)" extra columns (Sec. 6 "Extract") are stable
-    # and no printed value is dropped even if a label is unique to one case.
-    extra_cols = []  # list of (label, method, unit) in first-seen order
-    seen_extra = set()
-    for case in cases:
-        for m in case.get("meas") or []:
-            method, unit = _method_unit(m["label"])
-            key = (m["label"], method, unit)
-            if key not in seen_extra:
-                seen_extra.add(key)
-                extra_cols.append((m["label"], method, unit))
-
-    extra_headers = [f"{label} ({method}, {unit})" for label, method, unit in extra_cols]
-    cases_header = CASES_FIXED_COLUMNS + list(OIL_SAMPLES_HEADERS) + extra_headers
-    ws_cases.append(cases_header)
-
-    ws_meas = wb.create_sheet("Measurements")
-    ws_meas.append(MEASUREMENTS_COLUMNS)
-
     ws_flags = wb.create_sheet("Flags")
     ws_flags.append(FLAGS_COLUMNS)
 
+    # One row per Lab ID. A report reprints older samples, so the same Lab ID
+    # arrives from several reports: the report that has it as its current sample
+    # leads, the others only fill its blanks, and any disagreement is flagged.
+    copies = {}
+    extra_labels = []  # measurements with no Oil-samples column, in first-seen order
     for case in cases:
-        lab_id_case = case.get("lab_id") or ""
-        # Per-case Stage-1 values (set by review.extract) override the shared ones,
-        # so one RawData.xlsx can cover several archived PDFs.
         serial_ = case.get("_serial", serial)
         archive_ = case.get("_archive_path", archive_path)
         source_ = case.get("_source_file", source_file)
-        records = sample_records(case, serial=serial_, archive_path=archive_)
-        rating_order = ["oil", "wear", "contamination"]
-
-        for rec in records:
-            lab_id = rec["_lab_id"]
-            is_history = rec["_is_history"]
-            already = None if known_ids is None else (lab_id in known_ids)
-            ratings = rec.get("_ratings") or {}
-            case_flags = flags_by_lab_id.get(lab_id_case) or flags_by_lab_id.get(lab_id) or []
-
-            fixed = [
-                lab_id,
-                is_history,
-                already,
-                source_ or "",
-                serial_ or "",
-                rec.get("_start_page") or "",
-                rec.get("_page_count") or "",
-                rec.get("_report_date") or "",
-                rec.get("_code") or "",
-                rec.get("_customer_name") or "",
-                rec.get("_job_project") or "",
-                rec.get("_device_name") or "",
-                rec.get("_device_producer") or "",
-                rec.get("_device_model") or "",
-                rec.get("_oil_name") or "",
-                rec.get("_oil_producer") or "",
-                rec.get("Oil grade") if not is_history else "",  # Oil type == Oil grade's source
-                rec.get("_oil_capacity") or "",
-                rec.get("_device_status") or "",
-                ratings.get("oil", ""),
-                ratings.get("wear", ""),
-                ratings.get("contamination", ""),
-                "",  # Sample status -- see module docstring; never guessed
-                rec.get("Lab recommendation") if not is_history else "",
-                rec.get("_observation") or "",
-                ", ".join(sorted(case_flags)) if case_flags else "",
-            ]
-            row_values = fixed + [rec.get(h, "") for h in OIL_SAMPLES_HEADERS]
-
-            i = records.index(rec)
-            extras = []
-            for label, method, unit in extra_cols:
-                v = ""
-                for m in case.get("meas") or []:
-                    if m["label"] == label and _method_unit(m["label"]) == (method, unit):
-                        v = m["vals"][i] if i < len(m["vals"]) else ""
-                        break
-                extras.append(v)
-            ws_cases.append(row_values + extras)
-
+        for i, rec in enumerate(sample_records(case, serial=serial_, archive_path=archive_)):
+            extras = {}
             for m in case.get("meas") or []:
                 v = m["vals"][i] if i < len(m["vals"]) else ""
-                if not v:
-                    continue
-                method, unit = _method_unit(m["label"])
-                ws_meas.append([
-                    lab_id, serial_ or "", rec.get("_start_page") or "",
-                    m["label"], method, unit, v, m.get("title") or "", "",  # Highlight blank
-                ])
+                if v and not measurement_tracker_columns(m["label"]):
+                    header = "{} ({}, {})".format(m["label"], *_method_unit(m["label"]))
+                    extras[header] = v
+                    if header not in extra_labels:
+                        extra_labels.append(header)
+            flags = flags_by_lab_id.get(case.get("lab_id") or "") or flags_by_lab_id.get(rec["_lab_id"]) or []
+            copies.setdefault(rec["_lab_id"], []).append((rec, extras, set(flags), source_, serial_))
 
-            for f in sorted(case_flags):
-                ws_flags.append([lab_id, f, "", ""])
+    ws_cases.append(CASES_FIXED_COLUMNS + list(OIL_SAMPLES_HEADERS) + extra_labels)
+    for lab_id, found in copies.items():
+        found.sort(key=lambda c: c[0]["_is_history"])
+        rec, extras, flags, source_, serial_ = found[0]
+        ratings = rec.get("_ratings") or {}
+        is_history = rec["_is_history"]
+        fixed = [
+            lab_id,
+            is_history,
+            None if known_ids is None else (lab_id in known_ids),
+            source_ or "",
+            serial_ or "",
+            rec.get("_start_page") or "",
+            rec.get("_page_count") or "",
+            rec.get("_report_date") or "",
+            rec.get("_code") or "",
+            rec.get("_customer_name") or "",
+            rec.get("_job_project") or "",
+            rec.get("_device_name") or "",
+            rec.get("_device_producer") or "",
+            rec.get("_device_model") or "",
+            rec.get("_oil_name") or "",
+            rec.get("_oil_producer") or "",
+            rec.get("Oil grade") if not is_history else "",  # Oil type == Oil grade's source
+            rec.get("_oil_capacity") or "",
+            rec.get("_device_status") or "",
+            ratings.get("oil", ""),
+            ratings.get("wear", ""),
+            ratings.get("contamination", ""),
+            "",  # Sample status -- see module docstring; never guessed
+            rec.get("Lab recommendation") if not is_history else "",
+            rec.get("_observation") or "",
+        ]
+        values = {h: rec.get(h, "") for h in OIL_SAMPLES_HEADERS}
+        extras = dict(extras)
+        differ = []
+        for other, other_extras, other_flags, _, _ in found[1:]:
+            flags |= other_flags
+            for target, source in ((values, {h: other.get(h, "") for h in OIL_SAMPLES_HEADERS}),
+                                   (extras, other_extras)):
+                for h, v in source.items():
+                    if v == "" or h in PROVENANCE or h == "Lab status":
+                        continue
+                    if target.get(h, "") == "":
+                        target[h] = v
+                    elif str(target[h]) != str(v):
+                        differ.append((h, str(target[h]), str(v)))
+        for h, kept, seen in dict.fromkeys(differ):
+            flags.add("MEASUREMENT_CONTRADICTION")
+            ws_flags.append([lab_id, "MEASUREMENT_CONTRADICTION", h, f"kept {kept}; another report says {seen}"])
+        for f in sorted(flags - {"MEASUREMENT_CONTRADICTION"}):
+            ws_flags.append([lab_id, f, "", ""])
+        ws_cases.append(fixed + [", ".join(sorted(flags))]
+                        + [values[h] for h in OIL_SAMPLES_HEADERS]
+                        + [extras.get(h, "") for h in extra_labels])
 
-    for ws in (ws_cases, ws_meas, ws_flags):
+    for ws in (ws_cases, ws_flags):
         for i, col in enumerate(ws.columns, start=1):
             ws.column_dimensions[get_column_letter(i)].width = 18
 

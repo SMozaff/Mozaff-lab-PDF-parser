@@ -18,7 +18,7 @@ Columns intentionally left blank for every PDF-derived row (blueprint Sec. 8):
 Service interval (h), Source actions, Latest retained per asset/system,
 General Remarks.
 """
-from .asset import resolve_site, resolve_asset, code_parts, model_digits
+from .asset import resolve_site
 from .config import load_manifest
 
 MAN = load_manifest()
@@ -27,23 +27,23 @@ _STATUS_TEXT = MAN["ratings"]["tracker_status_text"]
 _MARK_ORDER = MAN["ratings"]["mark_order"]  # ['oil', 'wear', 'contamination']
 _CAT = {r["label"]: r for r in MAN["measurement_catalog"]["rows"]}
 
-# Oil samples header order, A-AS (45 columns; "Producer" added 2026-12-26). Source of truth: the real
-# tracker's OilSampleRegister table, verified identical to blueprint Sec. 8.
+# Oil samples header order: one row per Lab ID, every measurement across
+# (user decision 2026-12-28). The committed tracker has exactly these columns.
 OIL_SAMPLES_HEADERS = [
-    "Record ID", "Lab status", "Site", "Asset code", "Producer", "Sampling system",
-    "Sample date (Jalali)", "SMR at sample (h)", "Oil hours at sample (h)",
+    "Record ID", "Lab status", "Site", "Asset code", "Equipment description", "Producer",
+    "Sampling system", "Sample date (Jalali)", "SMR at sample (h)", "Oil hours at sample (h)",
     "Service interval (h)", "Lab ID", "Oil grade", "Oil brand",
-    "Fe (ppm)", "Cr (ppm)", "Pb (ppm)", "Cu (ppm)", "Sn (ppm)", "Al (ppm)",
-    "Ni (ppm)", "Na (ppm)", "K (ppm)", "Si (ppm)", "PQ (source unit)",
+    "Fe (ppm)", "Cr (ppm)", "Pb (ppm)", "Cu (ppm)", "Sn (ppm)", "Al (ppm)", "Ni (ppm)",
+    "Ag (ppm)", "Mo (ppm)", "Ti (ppm)", "Na (ppm)", "K (ppm)", "B (ppm)", "Si (ppm)", "V (ppm)",
+    "Mg (ppm)", "Ca (ppm)", "Ba (ppm)", "P (ppm)", "Zn (ppm)",
+    "PQ (source unit)", "TDPQ (source unit)",
     "Viscosity 40 C (cSt)", "Viscosity 100 C (cSt)", "TAN (source unit)",
     "TBN (source unit)", "Soot (source unit)", "Water test",
     "Oil top-up (source units)", "Oil change date (Jalali)",
-    "Analysis date (Jalali)", "Bottle ID", "Equipment description",
-    "Fuel contamination", "Lab recommendation", "Source actions",
-    "Latest retained per asset/system",
+    "Analysis date (Jalali)", "Bottle ID", "Fuel contamination", "Lab recommendation",
+    "Source actions", "Latest retained per asset/system",
     "Viscosity (source temperature unspecified)", "General Remarks",
-    "PDF Serial Number", "PDF Starting Page", "PDF Archive Path",
-    "PDF Report Date (Jalali)",
+    "PDF Serial Number", "PDF Starting Page",
 ]
 
 # Never written for a PDF-derived row (blueprint Sec. 8: "not filled").
@@ -108,45 +108,6 @@ def measurement_tracker_columns(label):
     return list(spec.get("tracker_columns") or []) if spec else []
 
 
-def resolve_asset_code(case, tracker_candidates):
-    """manifest derived_fields.asset_resolution, wired to a live case.
-    tracker_candidates: existing Oil-samples 'Asset code' values at this case's
-    site (caller reads these from the real tracker -- this function never
-    invents or guesses them).
-    Returns (asset_code_or_None, flag_or_None)."""
-    parts = code_parts(case.get("code"))
-    unit = parts["unit"]
-    if not unit:
-        return None, "ASSET_UNMATCHED"
-    priority = [model_digits(case.get("device_model")), parts["model"]]
-    return resolve_asset(unit, priority, tracker_candidates)
-
-
-def choose_asset_code(case, tracker_candidates, remembered=None):
-    """Asset code for a case: (code_or_empty, flag_or_None).
-
-    1. The exact PDF Code, if the file already holds it.
-    2. A matching short code from the file (e.g. "02-375").
-    3. The reviewer's remembered choice.
-    4. A machine new to the file gets the full PDF Code (user decision 2026-12-26).
-    Ambiguous matches stay blank and flagged.
-    """
-    code = (case.get("code") or "").strip()
-    if code and code in tracker_candidates:
-        return code, None
-    # Full PDF codes of OTHER machines must not take part in token matching.
-    prefix = code.split("-")[0] + "-" if "-" in code else None
-    short = [c for c in tracker_candidates if not (prefix and c.startswith(prefix))]
-    asset, flag = resolve_asset_code(case, short)
-    if asset:
-        return asset, None
-    if remembered:
-        return remembered, None
-    if flag == "ASSET_AMBIGUOUS" or not code:
-        return "", flag
-    return code, None
-
-
 def sample_records(case, *, serial, archive_path):
     """Fan a parsed case out into one dict per sample column (1-4), each keyed
     by the Oil-samples headers plus bookkeeping keys:
@@ -191,6 +152,8 @@ def sample_records(case, *, serial, archive_path):
         rec["Producer"] = case.get("device_producer") or ""
         rec["Sampling system"] = case.get("sample_port") or ""
         rec["Equipment description"] = _equipment_description(case)
+        # A machine is identified by its full PDF Code (user decision 2026-12-28).
+        rec["Asset code"] = (case.get("code") or "").strip()
 
         if not is_history:
             rec["Oil grade"] = case.get("oil_type") or ""
@@ -213,8 +176,6 @@ def sample_records(case, *, serial, archive_path):
 
         rec["PDF Serial Number"] = serial or ""
         rec["PDF Starting Page"] = case.get("start") or ""
-        rec["PDF Archive Path"] = archive_path or ""
-        rec["PDF Report Date (Jalali)"] = case.get("report_date") or ""
 
         for col in NEVER_FILLED:
             rec[col] = ""

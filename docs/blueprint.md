@@ -1,5 +1,7 @@
 # Oil Analysis PDF Importer: Technical Blueprint
 
+> **Changed 2026-12-28 (overrides the text below):** 'Oil samples' has one row per Lab ID with every element across; the PDF Measurements, System dashboard and Projects sheets are gone; Asset code is always the full PDF Code (no asset memory or short-code matching); Sample report, Machine history and Machine index are rebuilt on every merge; the file is saved once per merge.
+
 *Draft 3. All decisions closed. Revised to manifest v1.2. Each decision is backed by what the existing tracker already does; the sample Lab IDs in the tracker were used as an answer key. No code yet.*
 
 ## 1. Goal

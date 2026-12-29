@@ -40,9 +40,9 @@ A cell in the output file already holds a value that differs from the PDF. The f
 
 ### ASSET_AMBIGUOUS
 
-More than one asset code in the output file could be this machine, so 'Asset code' is left blank. Listed in the summary after merging.
+Not raised any more: 'Asset code' is always the PDF's full Code.
 
-**What to do:** Select the row, use 'Save asset choice...', then merge again.
+**What to do:** Nothing to do.
 
 ### ASSET_UNMATCHED
 
@@ -106,7 +106,7 @@ Some Persian or special characters could not be decoded.
 
 The report has a measurement name the app does not know. It gets no column.
 
-**What to do:** Look for it in the PDF Measurements sheet and tell the developer.
+**What to do:** Look for it in RawData.xlsx (Cases) and tell the developer.
 
 ### NON_NUMERIC_VALUE
 

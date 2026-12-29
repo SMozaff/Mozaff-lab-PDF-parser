@@ -51,7 +51,7 @@ from oilapp.organizer import organize
 from oilapp.review import Memory, build_items, extract, merge_items, render_page
 from oilapp.tracker import derive_blank_template
 
-COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Asset suggestion", "Overrides"]
+COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides"]
 
 # manifest top_block.fields -- the only case keys apply_overrides (and so
 # "Edit field...") is allowed to touch; matches resolve_asset_code's own
@@ -249,8 +249,6 @@ class ReviewTab(QWidget):
         self.exclude_dups = QCheckBox("Exclude all duplicates")
         self.exclude_dups.setChecked(True)
         self.exclude_dups.toggled.connect(self.toggle_duplicates)
-        asset_btn = QPushButton("Save asset choice...")
-        asset_btn.clicked.connect(self.save_asset_choice)
         edit_btn = QPushButton("Edit field...")
         edit_btn.clicked.connect(self.edit_field)
         text_btn = QPushButton("Resolve text...")
@@ -274,7 +272,7 @@ class ReviewTab(QWidget):
         guide_btn = QPushButton("Flag guide (F1)")
         guide_btn.setProperty("secondary", True)
         guide_btn.clicked.connect(lambda: FlagGuideDialog(self.window()).exec())
-        for w in (select_all, select_none, asset_btn, edit_btn, text_btn, guide_btn):
+        for w in (select_all, select_none, edit_btn, text_btn, guide_btn):
             tools.addWidget(w)
         tools.addStretch(1)
 
@@ -310,7 +308,7 @@ class ReviewTab(QWidget):
             "to pick which rows to keep. A row with a flag (e.g. an asset "
             "that couldn't be matched, or text the parser couldn't read) "
             "needs a look \u2014 select it, check its PDF preview on the "
-            "right, and use \u201cSave asset choice...\u201d / \u201cEdit field...\u201d / "
+            "right, and use \u201cEdit field...\u201d / "
             "\u201cResolve text...\u201d to fix it.<br>"
             "<b>Step 4 \u2014 Merge:</b> once the checked rows look right, click "
             "\u201cMerge selected into output\u201d. This only fills blank cells "
@@ -438,7 +436,7 @@ class ReviewTab(QWidget):
             kind = "history" if it.is_history else "current"
             overrides_text = ", ".join(f"{k}={v}" for k, v in it.overrides.items())
             cells = [it.lab_id, kind, "yes" if it.already_in_tracker else "no",
-                     ", ".join(it.flags), it.asset_suggestion, overrides_text]
+                     ", ".join(it.flags), overrides_text]
             for c, text in enumerate(cells, start=1):
                 cell = QTableWidgetItem(str(text))
                 if c == 4 and it.flags:
@@ -476,21 +474,6 @@ class ReviewTab(QWidget):
         pix = QPixmap()
         pix.loadFromData(png, "PNG")
         self.preview.set_image(pix)
-
-    def save_asset_choice(self):
-        rows = self.table.selectionModel().selectedRows()
-        if not rows or self.memory is None:
-            self.result.append("Build the review and select a row first.")
-            return
-        it = self._row_items[rows[0].row()]
-        if not it.site or not it.code:
-            self.result.append("Selected row has no site or Code text; asset memory not saved.")
-            return
-        asset, ok = QInputDialog.getText(self, "Asset code", f"Asset code for {it.code}:")
-        if ok and asset.strip():
-            self.memory.set_asset(it.site, it.code, asset.strip())
-            self.result.append(f"Saved asset memory: {it.site} / {it.code} -> {asset.strip()}")
-            self.refresh_table()
 
     def edit_field(self):
         """Reviewer correction to one top-block field of the selected row's

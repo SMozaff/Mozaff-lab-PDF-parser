@@ -32,9 +32,8 @@ GROUPS = [
     ]),
     ("Machine and asset", [
         ("ASSET_AMBIGUOUS",
-         "More than one asset code in the output file could be this machine, so 'Asset code' is left blank. "
-         "Listed in the summary after merging.",
-         "Select the row, use 'Save asset choice...', then merge again."),
+         "Not raised any more: 'Asset code' is always the PDF's full Code.",
+         "Nothing to do."),
         ("ASSET_UNMATCHED",
          "No asset code could be set: the PDF has no usable Code. Listed in the summary after merging.",
          "Type the asset code into the output file."),
@@ -65,7 +64,7 @@ GROUPS = [
         ("UNMAPPED_GLYPH", "Some Persian or special characters could not be decoded.",
          "Select the row, compare with the PDF page and use 'Resolve text...'."),
         ("UNKNOWN_LABEL", "The report has a measurement name the app does not know. It gets no column.",
-         "Look for it in the PDF Measurements sheet and tell the developer."),
+         "Look for it in RawData.xlsx (Cases) and tell the developer."),
         ("NON_NUMERIC_VALUE", "A value that should be a number is something else.",
          "Check that value on the PDF page and in the output file."),
         ("TEXT_RESULT", "A text test (such as Water) shows an unusual result, not 'Negative' or a limit.",

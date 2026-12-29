@@ -171,24 +171,17 @@ def test_review_item_override_is_actually_applied_on_merge(tmp_path):
     root = _organized_root(tmp_path)
     cases = extract(root, tracker_path=TRACKER)
     items = build_items(cases, tracker_path=TRACKER, memory=Memory(root))
-    # A current (non-history) sample already in the tracker: history records
-    # have device_name blanked by mapping.py regardless of any override
-    # (blueprint Sec. 8 -- current-sample-only metadata), so only a current
-    # record can show an override actually landing in a written cell. The
-    # real tracker's "Equipment description" is empty for this Lab ID, so
-    # this also exercises the ordinary fill-empty path, not a new row.
-    current_in_tracker = next(
-        it for it in items if not it.is_history and it.already_in_tracker
-    )
+    # History records have device_name blanked, so only a current record can
+    # show an override landing in a written cell.
+    current = next(it for it in items if not it.is_history)
 
     overridden_name = "UI override smoke test value"
-    current_in_tracker.selected = True
-    current_in_tracker.overrides["device_name"] = overridden_name
+    current.selected = True
+    current.overrides["device_name"] = overridden_name
 
     tracker_copy = tmp_path / "tracker_copy.xlsx"
     shutil.copy(TRACKER, tracker_copy)
-    # Already-in-tracker rows count as duplicates, so exclusion must be off.
-    merge_items(items, cases, tracker_copy, tmp_path / "Backups", exclude_duplicates=False)
+    merge_items(items, cases, tracker_copy, tmp_path / "Backups")
 
     from openpyxl import load_workbook
 
@@ -197,7 +190,7 @@ def test_review_item_override_is_actually_applied_on_merge(tmp_path):
     header = [c.value for c in ws[3]]
     lab_col = header.index("Lab ID")
     device_col = header.index("Equipment description")
-    row = next(r for r in ws.iter_rows(min_row=4) if r[lab_col].value == current_in_tracker.lab_id)
+    row = next(r for r in ws.iter_rows(min_row=4) if r[lab_col].value == current.lab_id)
     assert overridden_name in str(row[device_col].value)
 
 

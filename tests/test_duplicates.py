@@ -93,7 +93,7 @@ def test_rows_already_in_the_output_are_ticked_and_get_blanks_filled(tmp_path):
     wanted = ws.cell(row=4, column=col).value
     assert wanted
     assert ws.title == "Oil samples"
-    _blank_cell(out, "E4")
+    _blank_cell(out, "F4")
     assert load_workbook(out)["Oil samples"].cell(row=4, column=col).value is None
     again = build_items(cases, tracker_path=out)
     ticked = [i for i in again if i.selected]

@@ -26,15 +26,6 @@ Limits (decisions for the user):
   of the merge stage -- it is parser-layer work; see the project handoff's
   deferred-flags item for CHART_TITLES_NOT_FOUND/RATING_SHAPE_MISMATCH, which
   is the same kind of change).
-- Asset memory IS now auto-resolved: merge_items/merge_selected take the
-  reviewer's Memory and replay a saved (site, Code text) -> asset code choice,
-  but only where resolve_asset_code itself returned nothing (None or
-  ASSET_UNMATCHED/ASSET_AMBIGUOUS) -- memory never overrides a match the
-  tracker candidates already produced.
-- Reviewer overrides apply only to top-level keys already present in the case
-  dict (apply_overrides). The review window's table has no per-field edit
-  control yet, so nothing currently populates ReviewItem.overrides from user
-  input -- the backend plumbing is ready but there is no UI path into it.
 """
 import json
 import os
@@ -48,7 +39,7 @@ from .mapping import sample_records
 from .parser import parse_file
 from .rawdata import _existing_tracker_lab_ids, write_rawdata
 from .progress import Event, noop
-from .tracker import merge_selected
+from .tracker import merge_groups
 
 MEMORY_REL = Path("config") / "memory.json"
 
@@ -81,21 +72,6 @@ class Memory:
             raise ValueError("text memory needs a glyph-sequence key")
         self.data["text"][key] = text
         self._save()
-
-    # Asset memory (Sec. 10): (site, Code text) -> asset code.
-    @staticmethod
-    def _asset_key(site, code):
-        return f"{site}\x1f{code}"
-
-    def asset_for(self, site, code):
-        if not site or not code:
-            return None
-        return self.data["asset"].get(self._asset_key(site, code))
-
-    def set_asset(self, site, code, asset_code):
-        if not site or not code or not asset_code:
-            raise ValueError("asset memory needs site, Code text and asset code")
-        self.data["asset"][self._asset_key(site, code)] = asset_code
         self._save()
 
     # Last output path used: a DEFAULT for the next run's picker, never a
@@ -199,7 +175,6 @@ class ReviewItem:
     selected: bool
     site: str = ""
     code: str = ""
-    asset_suggestion: str = ""
     needs_text: bool = False
     page: int = 1  # starting page of the case inside its archived PDF (1-based)
     archive_path: str = ""
@@ -264,7 +239,6 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
                 selected=not is_history,  # current samples: new rows, or fill blanks
                 site=site,
                 code=code,
-                asset_suggestion=(memory.asset_for(site, code) or "") if memory else "",
                 # No reliable key exists yet, so text memory never auto-resolves.
                 needs_text="UNMAPPED_GLYPH" in flags,
                 page=int(c.get("start") or 1),
@@ -297,19 +271,13 @@ def apply_overrides(case: dict, overrides: dict) -> tuple[dict, list]:
 
 def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None, progress=None,
                 exclude_duplicates: bool = True):
-    """Merge the selected items. One merge per archived file.
+    """Merge the selected items in one write.
 
     exclude_duplicates: rows marked as duplicates are never written. Either way,
     each Lab ID is written from one copy only, so copies cannot contradict.
 
-    Each merge_selected call makes its own backup (Sec. 11). Returns a list of
+    The tracker is backed up once and saved once (tracker.merge_groups). Returns a list of
     (serial, archive_path, MergeReport) tuples.
-
-    memory, if given, is consulted for asset-memory auto-resolution (Sec. 10):
-    a (site, Code text) pair the reviewer has previously confirmed via "Save
-    asset choice..." is replayed automatically here, but only where
-    resolve_asset_code itself found nothing -- see tracker.merge_selected's
-    asset_memory parameter for the exact precedence.
     """
     def usable(it):
         return not (exclude_duplicates and it.is_duplicate)
@@ -323,7 +291,7 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
     for it in items:
         # Only the reviewer's selection decides. A selected current sample already in
         # the tracker goes through fill-empty-only (Sec. 6); a selected history sample
-        # already in the tracker is skipped by merge_selected itself (Sec. 6 "Older samples").
+        # already in the tracker is skipped by merge_groups itself (Sec. 6 "Older samples").
         if not it.selected or not usable(it):
             continue
         case = cases[it.case_index]
@@ -332,19 +300,20 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
                                 if o.case_index == it.case_index and owner.get(o.lab_id) != it.case_index}
         key = (case["_serial"], case["_archive_path"])
         groups.setdefault(key, {})[it.case_index] = eff
-    reports = []
     emit = progress or noop
-    total = len(groups)
-    for i, ((serial, archive_path), by_idx) in enumerate(groups.items(), 1):
-        emit(Event("merge", f"Merging {serial} ({archive_path})", index=i, total=total))
-        try:
-            rep = merge_selected(tracker_copy, list(by_idx.values()), backups_dir,
-                                 serial=serial, archive_path=archive_path, asset_memory=memory)
-        except Exception as exc:  # noqa: BLE001 - reported per group, then re-raised
-            emit(Event("merge", f"error: {serial}: {exc}", index=i, total=total,
-                       level="error", outcome="error"))
-            raise
+
+    def merged(i, total, serial, archive_path, rep):
         emit(Event("merge", f"merged: {serial} - new rows {rep.new_rows}, filled cells {rep.filled_cells}",
                    index=i, total=total, level="ok", outcome="merged"))
-        reports.append((serial, archive_path, rep))
+
+    batch = [(list(by_idx.values()), serial, archive_path)
+             for (serial, archive_path), by_idx in groups.items()]
+    emit(Event("merge", f"Merging {len(batch)} file(s); the tracker is saved once, at the end",
+               index=0, total=len(batch)))
+    try:
+        reports = merge_groups(tracker_copy, batch, backups_dir, progress=merged)
+    except Exception as exc:  # noqa: BLE001 - reported, then re-raised
+        emit(Event("merge", f"error: nothing was saved: {exc}", level="error", outcome="error"))
+        raise
+    emit(Event("merge", "Tracker saved", level="ok"))
     return reports

@@ -760,7 +760,7 @@
     "unit": "PPM",
     "key": "Silver",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["Ag (ppm)"]
    },
    {
     "section": "Wear Condition",
@@ -769,7 +769,7 @@
     "unit": "PPM",
     "key": "Molybdenum",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["Mo (ppm)"]
    },
    {
     "section": "Wear Condition",
@@ -778,7 +778,7 @@
     "unit": "PPM",
     "key": "Titanium",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["Ti (ppm)"]
    },
    {
     "section": "Wear Condition",
@@ -798,7 +798,7 @@
     "unit": "-----",
     "key": "TDPQ",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["TDPQ (source unit)"]
    },
    {
     "section": "Oil Parameters",
@@ -855,7 +855,7 @@
     "unit": "PPM",
     "key": "Boron",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["B (ppm)"]
    },
    {
     "section": "Contaminant parameters",
@@ -875,7 +875,7 @@
     "unit": "PPM",
     "key": "Vanadium",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["V (ppm)"]
    },
    {
     "section": "Additive Elements",
@@ -884,7 +884,7 @@
     "unit": "PPM",
     "key": "Magnesium",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["Mg (ppm)"]
    },
    {
     "section": "Additive Elements",
@@ -893,7 +893,7 @@
     "unit": "PPM",
     "key": "Calcium",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["Ca (ppm)"]
    },
    {
     "section": "Additive Elements",
@@ -902,7 +902,7 @@
     "unit": "PPM",
     "key": "Barium",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["Ba (ppm)"]
    },
    {
     "section": "Additive Elements",
@@ -911,7 +911,7 @@
     "unit": "PPM",
     "key": "Phosphorus",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["P (ppm)"]
    },
    {
     "section": "Additive Elements",
@@ -920,7 +920,7 @@
     "unit": "PPM",
     "key": "Zinc",
     "kind": "number",
-    "tracker_columns": []
+    "tracker_columns": ["Zn (ppm)"]
    },
    {
     "section": "Additional Tests",

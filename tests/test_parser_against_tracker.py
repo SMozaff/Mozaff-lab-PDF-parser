@@ -9,10 +9,10 @@ import pathlib
 import pytest
 
 SAMPLES = pathlib.Path(os.environ.get("OILAPP_SAMPLES", "/mnt/user-data/uploads"))
-TRACKER = SAMPLES / "Oil_Analysis_Five_Projects_1405_PDF_Import.xlsx"
+TRACKER = pathlib.Path(__file__).parent / "fixtures" / "tracker_1405_old_layout.xlsx"
 
 
-@pytest.mark.skipif(not TRACKER.exists(), reason="sample PDFs / tracker not available")
+@pytest.mark.skipif(not (TRACKER.exists() and any(SAMPLES.glob("*.pdf"))), reason="sample PDFs / tracker not available")
 def test_parser_matches_tracker_except_known_divergences():
     from openpyxl import load_workbook
     from oilapp.parser import parse_file as _pf
@@ -46,6 +46,8 @@ def test_parser_matches_tracker_except_known_divergences():
                         for col in spec["tracker_columns"]:
                             exp[col] = m["vals"][i].replace(" ", "")
                 for field, v in exp.items():
+                    if field not in ix:  # column added after that file was made
+                        continue
                     tv = r[ix[field]]
                     if tv in (None, "") or v in (None, ""):
                         continue

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from oilapp.organizer import organize
+from oilapp.tracker import derive_blank_template
 from oilapp.review import Memory, apply_overrides, build_items, extract, merge_items
 
 REPO = Path(__file__).resolve().parent.parent
@@ -17,15 +18,6 @@ PDF_B = EXAMPLES / "کانساران آنومالی 6504_261107_202813.pdf"
 
 def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
-
-
-def test_asset_memory_persists_and_resolves(tmp_path):
-    m = Memory(tmp_path)
-    assert m.asset_for("D19", "SHAHDAB-249-ENG") is None
-    m.set_asset("D19", "SHAHDAB-249-ENG", "249-465")
-    again = Memory(tmp_path)  # new instance reads the saved file
-    assert again.asset_for("D19", "SHAHDAB-249-ENG") == "249-465"
-    assert again.asset_for("Sechaun", "SHAHDAB-249-ENG") is None  # keyed by site too
 
 
 def test_tracker_path_persists_across_memory_instances(tmp_path):
@@ -58,11 +50,19 @@ def test_pipeline_selection_defaults_and_merge_leaves_committed_tracker_untouche
     shutil.copy(PDF_B, root / "Inbox" / "b.pdf")
     organize(root)
 
-    cases = extract(root, tracker_path=TRACKER)
+    # An output file that already holds the current samples, so both paths run.
+    filled = derive_blank_template(TRACKER, tmp_path / "filled.xlsx")
+    seed = extract(root, tracker_path=filled)
+    for case in seed:
+        case["samples"] = case["samples"][:1]  # older samples stay new to the file
+    merge_items(build_items(seed, tracker_path=filled), seed, filled, tmp_path / "SeedBackups",
+                exclude_duplicates=False)
+
+    cases = extract(root, tracker_path=filled)
     assert (root / "RawData.xlsx").exists()
     assert cases, "expected archived cases"
 
-    items = build_items(cases, tracker_path=TRACKER, memory=Memory(root))
+    items = build_items(cases, tracker_path=filled, memory=Memory(root))
     assert items
     for it in items:
         if it.is_history or it.is_duplicate:
@@ -70,8 +70,8 @@ def test_pipeline_selection_defaults_and_merge_leaves_committed_tracker_untouche
         else:
             assert it.selected
 
-    # The example PDFs' current samples are already in the tracker (it is the answer
-    # key); they are pre-selected so blanks get filled. Start from nothing ticked. The reviewer's choices are simulated here:
+    # Current samples already in the file are pre-selected so blanks get filled.
+    # Start from nothing ticked. The reviewer's choices are simulated here:
     # one history sample not in the tracker (must become a new row) and one current
     # sample already in the tracker (fill-empty path only).
     for it in items:
@@ -83,7 +83,7 @@ def test_pipeline_selection_defaults_and_merge_leaves_committed_tracker_untouche
 
     committed_before = _sha(TRACKER)
     tracker_copy = tmp_path / "tracker_copy.xlsx"
-    shutil.copy(TRACKER, tracker_copy)
+    shutil.copy(filled, tracker_copy)
     reports = merge_items(items, cases, tracker_copy, tmp_path / "Backups")
 
     assert _sha(TRACKER) == committed_before, "committed tracker must never be modified"
