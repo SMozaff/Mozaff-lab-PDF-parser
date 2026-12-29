@@ -205,12 +205,30 @@ def test_splash_image_is_bundled_and_loads():
     QApplication.instance() or QApplication([])
     splash = ROOT / "assets" / "splash.png"
     assert splash.exists()
-    assert not QPixmap(str(splash)).isNull()
+    pix = QPixmap(str(splash))
+    assert not pix.isNull()
+    assert pix.width() >= 960 and pix.width() > pix.height()
+
+
+def test_splash_display_size_fits_available_screen():
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QSize
+
+    from oilapp.ui.main_window import _splash_display_size
+
+    image = QSize(1536, 1024)
+    desktop = _splash_display_size(image, QSize(1920, 1080), 40)
+    assert desktop == QSize(960, 640)
+    compact = _splash_display_size(image, QSize(800, 600), 40)
+    assert compact.width() <= 680 and compact.height() + 40 <= 510
+    assert abs(compact.width() / compact.height() - 1.5) < 0.01
+    assert _splash_display_size(QSize(320, 200), QSize(1920, 1080), 40) == QSize(320, 200)
 
 
 def test_in_app_icons_render_and_app_icon_files_exist():
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QPixmap
     from PySide6.QtWidgets import QApplication
 
     from oilapp.config import ROOT
@@ -219,8 +237,17 @@ def test_in_app_icons_render_and_app_icon_files_exist():
     QApplication.instance() or QApplication([])
     for fn in (icons.import_pdf, icons.extract_data, icons.validate, icons.export_excel):
         assert not fn().isNull()
-    assert (ROOT / "assets" / "icon.png").exists()
-    assert (ROOT / "assets" / "icon.ico").exists()
+    png = ROOT / "assets" / "icon.png"
+    ico = ROOT / "assets" / "icon.ico"
+    assert QPixmap(str(png)).size().width() == 512
+    assert not QPixmap(str(ico)).isNull()
+    # Read the ICO directory rather than relying on platform-specific icon engines.
+    data = ico.read_bytes()
+    assert data[:4] == b"\x00\x00\x01\x00"
+    count = int.from_bytes(data[4:6], "little")
+    assert {16, 24, 32, 48, 64, 128, 256} <= {
+        data[6 + 16 * i] or 256 for i in range(count)
+    }
 
 
 
