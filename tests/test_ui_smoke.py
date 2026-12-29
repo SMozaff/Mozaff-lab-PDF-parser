@@ -397,7 +397,13 @@ def test_windows_icon_is_complete():
     for i in range(count):
         width, _, _, _, _, _, size, offset = struct.unpack("<BBBBHHII", data[6 + 16 * i:22 + 16 * i])
         blob = data[offset:offset + size]
-        assert len(blob) == size and blob.startswith(b"\x89PNG") and blob[-8:-4] == b"IEND"
+        assert len(blob) == size
+        if blob.startswith(b"\x89PNG"):
+            assert blob[-8:-4] == b"IEND"
+        else:  # classic bitmap entry: 40-byte header, 32-bit pixels, 1-bit mask
+            side = width or 256
+            assert struct.unpack("<I", blob[:4])[0] == 40
+            assert size == 40 + side * side * 4 + (side + 31) // 32 * 4 * side
         sizes.add(width or 256)
     assert {16, 32, 48, 256} <= sizes
 
