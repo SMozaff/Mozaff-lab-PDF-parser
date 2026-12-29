@@ -34,7 +34,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
@@ -662,6 +662,18 @@ class MainWindow(QMainWindow):
 
 
 SPLASH_MIN_MS = 3000  # the splash cannot be closed before this, even if startup is faster
+SPLASH_TARGET_WIDTH = 960  # logical pixels (twice the previous startup width)
+
+
+def _splash_display_size(image_size: QSize, available_size: QSize, footer_height: int) -> QSize:
+    """Keep the artwork proportional and the complete splash inside the work area."""
+    bounds = QSize(
+        max(1, min(SPLASH_TARGET_WIDTH, int(available_size.width() * 0.85))),
+        max(1, int(available_size.height() * 0.85) - footer_height),
+    )
+    if image_size.width() <= bounds.width() and image_size.height() <= bounds.height():
+        return image_size
+    return image_size.scaled(bounds, Qt.KeepAspectRatio)
 
 
 class SplashWindow(QWidget):
@@ -680,15 +692,22 @@ class SplashWindow(QWidget):
         self._min_done = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(0)
+        # Brand the splash locally; do not change the main application's theme.
+        self.setStyleSheet("QWidget { background-color: #052d29; }")
         img = ScaledImage()
         img.set_image(pixmap)
         lay.addWidget(img, 1)
         self.status = QLabel("Loading...")
         self.status.setAlignment(Qt.AlignCenter)
-        self.status.setStyleSheet("color:#0B1F44; padding:6px;")
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet("color:#d8fba3; padding:8px;")
         lay.addWidget(self.status)
-        self.resize(pixmap.width(), pixmap.height() + 40)
+        footer_height = max(40, self.status.sizeHint().height())
+        screen = QApplication.primaryScreen()
+        available = screen.availableGeometry().size() if screen else QSize(1280, 800)
+        size = _splash_display_size(pixmap.size(), available, footer_height)
+        self.resize(size.width(), size.height() + footer_height)
         QTimer.singleShot(min_ms, self._mark_min_done)
 
     def mark_ready(self):
@@ -752,14 +771,14 @@ def main():
         app.setWindowIcon(QIcon(str(icon_path)))
 
     splash_path = ROOT / "assets" / "splash.png"
-    if not splash_path.exists():
+    pix = QPixmap(str(splash_path))
+    if pix.isNull():
         win = MainWindow()
         _show_main_window(win)
         return app.exec()
 
     # The main window is built in the background while the splash waits. It is
     # shown only after the user closes the splash window.
-    pix = QPixmap(str(splash_path)).scaledToWidth(480, Qt.SmoothTransformation)
     splash = SplashWindow(pix, SPLASH_MIN_MS)
     state = {"win": None}
 
