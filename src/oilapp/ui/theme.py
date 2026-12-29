@@ -154,10 +154,9 @@ def apply(app, language: str = "en") -> None:
 
     family, qss = FONT_FAMILY, QSS
     if language == "fa":
-        for name in ("Vazirmatn-Regular.ttf", "Vazirmatn-Bold.ttf"):
-            QFontDatabase.addApplicationFont(str(ROOT / "assets" / "fonts" / name))
-        family = "Vazirmatn"
-        qss = QSS.replace(FONT_FALLBACK, "Vazirmatn, " + FONT_FALLBACK)
+        QFontDatabase.addApplicationFont(str(ROOT / "assets" / "fonts" / "Yekan.ttf"))
+        family = "Yekan"
+        qss = QSS.replace(FONT_FALLBACK, "Yekan, " + FONT_FALLBACK)
         app.setLayoutDirection(Qt.RightToLeft)
         # Qt's own buttons (OK, Cancel, Yes, No) and standard dialogs
         translator = QTranslator(app)

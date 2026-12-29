@@ -12,4 +12,4 @@ Status: implemented. The parser (`src/oilapp/parser.py`, `layout.py`), the Persi
 ## Language
 
 English and Farsi (menu **Language / زبان**, applies after restart). Excel output is always the same.
-Farsi text is in `src/oilapp/fa.py`; the bundled Vazirmatn font is under the SIL Open Font License (`assets/fonts/OFL.txt`).
+Farsi text is in `src/oilapp/fa.py`; the bundled font is Yekan (`assets/fonts/Yekan.ttf`).

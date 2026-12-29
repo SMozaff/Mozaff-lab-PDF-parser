@@ -28,7 +28,7 @@ a = Analysis(
         # Startup splash image (oilapp.ui.main_window.main).
         ("assets/splash.png", "assets"),
         ("assets/icon.png", "assets"),
-        # Farsi font (SIL Open Font License, shipped with it)
+        # Farsi interface font
         ("assets/fonts", "assets/fonts"),
         # Bundled read-only as the DEFAULT schema source for "New file"
         # (oilapp.config.DEFAULT_SCHEMA_SOURCE / derive_blank_template):
