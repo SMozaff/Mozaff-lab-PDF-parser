@@ -104,8 +104,9 @@ def build_cases(root: Path, progress=None):
     and _flags (the parser's flags for that Lab ID).
     """
     root = Path(root)
-    ws = load_workbook(root / "Index.xlsx", read_only=True).active
-    rows = list(ws.iter_rows(values_only=True))
+    wb = load_workbook(root / "Index.xlsx", read_only=True)
+    rows = list(wb.active.iter_rows(values_only=True))
+    wb.close()  # an open file cannot be renamed on Windows (Start over)
     headers = list(rows[0])
     col = {h: headers.index(h) for h in headers}
     by_archive = {}

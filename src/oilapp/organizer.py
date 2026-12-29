@@ -95,7 +95,8 @@ def _index_state(index_path: Path):
     shas, labs = set(), set()
     if not index_path.exists():
         return shas, labs
-    ws = load_workbook(index_path, read_only=True).active
+    wb = load_workbook(index_path, read_only=True)  # closed below: Windows locks open files
+    ws = wb.active
     headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
     lab_col = headers.index("Lab ID")
     sha_col = headers.index("SHA-256")
@@ -104,6 +105,7 @@ def _index_state(index_path: Path):
             shas.add(str(row[sha_col]))
         if row[lab_col]:
             labs.add(str(row[lab_col]))
+    wb.close()
     return shas, labs
 
 
@@ -246,10 +248,12 @@ def start_over(root: Path, now=None) -> list:
     index_path = root / "Index.xlsx"
     names = {}
     if index_path.exists():
-        rows = load_workbook(index_path, read_only=True).active.iter_rows(values_only=True)
+        wb = load_workbook(index_path, read_only=True)
+        rows = wb.active.iter_rows(values_only=True)
         headers = list(next(rows))
         path_col, name_col = headers.index("Archive path"), headers.index("Original file name")
         names = {str(r[path_col]): str(r[name_col]) for r in rows if r[path_col] and r[name_col]}
+        wb.close()
 
     inbox = root / "Inbox"
     inbox.mkdir(parents=True, exist_ok=True)
