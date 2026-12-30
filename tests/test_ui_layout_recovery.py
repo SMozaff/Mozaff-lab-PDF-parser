@@ -8,13 +8,21 @@ import base64
 import json
 import os
 import shutil
+import struct
 from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QByteArray, QSize, Qt  # noqa: E402
+from PySide6.QtCore import (  # noqa: E402
+    QByteArray,
+    QDataStream,
+    QIODevice,
+    QRect,
+    QSize,
+    Qt,
+)
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QLineEdit,
@@ -171,6 +179,66 @@ def _window_geometry_bytes(state: str = "normal") -> bytes:
     assert data[:4] == b"\x01\xd9\xd0\xcb"
     assert data[4:8] == b"\x00\x03\x00\x00"
     return data
+
+
+_QT_GEOMETRY_MAGIC = 0x1D9D0CB
+_DEFAULT_RECT = (10, 20, 729, 579)  # left, top, right, bottom: 720 x 560
+
+
+def _qt_rect(left: int, top: int, right: int, bottom: int) -> QRect:
+    rect = QRect()
+    rect.setCoords(left, top, right, bottom)
+    return rect
+
+
+def _serialized_qt_rect(coords) -> bytes:
+    data = QByteArray()
+    stream = QDataStream(data, QIODevice.WriteOnly)
+    stream.setVersion(QDataStream.Qt_4_0)
+    stream << _qt_rect(*coords)
+    return bytes(data)
+
+
+def _geometry_payload(
+    *,
+    major: int = 3,
+    frame=None,
+    normal=None,
+    geometry=None,
+    screen_width=None,
+    screen_number: int = 0,
+    maximized: int = 0,
+    full_screen: int = 0,
+) -> bytes:
+    if frame is None:
+        frame = _DEFAULT_RECT
+    if normal is None:
+        normal = _DEFAULT_RECT
+    if geometry is None:
+        geometry = _DEFAULT_RECT
+    if screen_width is None:
+        screen = _app().primaryScreen()
+        assert screen is not None
+        screen_width = screen.geometry().width()
+    data = QByteArray()
+    stream = QDataStream(data, QIODevice.WriteOnly)
+    stream.setVersion(QDataStream.Qt_4_0)
+    stream.writeUInt32(_QT_GEOMETRY_MAGIC)
+    stream.writeUInt16(major)
+    stream.writeUInt16(0)
+    stream << _qt_rect(*frame) << _qt_rect(*normal)
+    stream.writeInt32(screen_number)
+    stream.writeUInt8(maximized)
+    stream.writeUInt8(full_screen)
+    if major >= 2:
+        stream.writeInt32(screen_width)
+    if major >= 3:
+        stream << _qt_rect(*geometry)
+    return bytes(data)
+
+
+def _geometry_text(**kwargs) -> str:
+    return encode(QByteArray(_geometry_payload(**kwargs)))
 
 
 def _invalid_geometry_values():
@@ -459,6 +527,234 @@ def test_truncated_geometry_recovery_preserves_other_components(
     else:
         layout["pdf"] = truncated
 
+    _write_settings(
+        tmp_path,
+        {
+            "layout": layout,
+            "language": "fa",
+            "first_run_done": True,
+            "other_preference": {"keep": 1},
+        },
+    )
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        settings = json.loads(_settings_path(tmp_path).read_text(encoding="utf-8"))
+        assert settings["language"] == "fa"
+        assert settings["first_run_done"] is True
+        assert settings["other_preference"] == {"keep": 1}
+        if corrupt_component == "window":
+            assert win.size() == DEFAULT_WINDOW_SIZE
+            _assert_custom_sections(win.review.sections)
+            assert win.review.pdf_geometry == valid_pdf
+        else:
+            assert win.size() == expected_window
+            _assert_custom_sections(win.review.sections)
+            assert win.review.pdf_geometry is None
+    finally:
+        win.close()
+
+
+# C05.1a. QRect serialization is left, top, right, bottom (inclusive).
+def test_qt_qrect_serialization_stores_left_top_right_bottom():
+    _app()
+    coords = (-1000, 100, -281, 659)
+    rect = _qt_rect(*coords)
+    assert rect.isValid()
+    assert (rect.left(), rect.top(), rect.right(), rect.bottom()) == coords
+    assert rect.size() == QSize(720, 560)
+
+    serialized = _serialized_qt_rect(coords)
+    assert len(serialized) == 16
+    assert struct.unpack(">iiii", serialized) == coords
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        pytest.param((10, 20, 729, 579), id="positive"),
+        pytest.param((-1000, 100, -281, 659), id="left_of_origin"),
+        pytest.param((100, -1000, 819, -441), id="above_origin"),
+        pytest.param((-100, -50, 619, 509), id="crosses_origin"),
+        pytest.param((-719, 20, 0, 579), id="right_zero"),
+        pytest.param((10, -559, 729, 0), id="bottom_zero"),
+        pytest.param((-719, -559, 0, 0), id="right_and_bottom_zero"),
+    ],
+)
+def test_valid_geometry_rectangles_are_accepted(coords):
+    _app()
+    assert _qt_rect(*coords).size() == QSize(720, 560)
+    text = _geometry_text(frame=coords, normal=coords, geometry=coords)
+    decoded = rl.decode_geometry(text)
+    assert decoded is not None
+    target = QMainWindow()
+    try:
+        assert target.restoreGeometry(decoded) is True
+        assert target.size() == QSize(720, 560)
+    finally:
+        target.close()
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        pytest.param((500, 100, 100, 659), id="inverted_horizontal_positive"),
+        pytest.param((100, 500, 819, 100), id="inverted_vertical_positive"),
+        pytest.param((100, 100, 99, 659), id="zero_width"),
+        pytest.param((100, 100, 729, 99), id="zero_height"),
+    ],
+)
+@pytest.mark.parametrize("role", ["frame", "normal", "geometry"])
+def test_invalid_rectangles_are_rejected_independently(coords, role):
+    _app()
+    kwargs = {"major": 3}
+    kwargs[role] = coords
+    payload = encode(QByteArray(_geometry_payload(**kwargs)))
+    _assert_layout_error(lambda: rl.decode_geometry(payload))
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        pytest.param((-2147483648, 20, 1, 579), id="unrepresentable_width"),
+        pytest.param((10, -2147483648, 729, 1), id="unrepresentable_height"),
+    ],
+)
+def test_unrepresentable_rectangle_dimensions_are_rejected(coords):
+    _app()
+    raw = _geometry_payload(major=3, frame=coords)
+    _assert_layout_error(lambda: rl.decode_geometry(encode(QByteArray(raw))))
+
+
+@pytest.mark.parametrize(
+    "major,expected_length", [(1, 46), (2, 50), (3, 66)]
+)
+def test_negative_coordinate_geometry_is_accepted_for_supported_versions(
+    major, expected_length
+):
+    _app()
+    coords = (-1000, 100, -281, 659)
+    raw = _geometry_payload(
+        major=major, frame=coords, normal=coords, geometry=coords
+    )
+    assert len(raw) == expected_length
+    decoded = rl.decode_geometry(encode(QByteArray(raw)))
+    assert decoded is not None
+    target = QMainWindow()
+    try:
+        assert target.restoreGeometry(decoded) is True
+        assert target.size() == QSize(720, 560)
+    finally:
+        target.close()
+
+
+@pytest.mark.parametrize(
+    "major,role",
+    [
+        (1, "frame"),
+        (1, "normal"),
+        (2, "frame"),
+        (2, "normal"),
+        (3, "frame"),
+        (3, "normal"),
+        (3, "geometry"),
+    ],
+)
+def test_invalid_rectangles_are_rejected_for_supported_versions(major, role):
+    _app()
+    invalid = (500, 100, 100, 659)  # both corners positive, but inverted
+    kwargs = {"major": major}
+    kwargs[role] = invalid
+    raw = _geometry_payload(**kwargs)
+    _assert_layout_error(lambda: rl.decode_geometry(encode(QByteArray(raw))))
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        pytest.param((-1000, 100, -281, 659), id="left_of_origin"),
+        pytest.param((100, -1000, 819, -441), id="above_origin"),
+    ],
+)
+def test_main_window_restores_valid_negative_coordinate_geometry(
+    monkeypatch, tmp_path, coords
+):
+    _app()
+    text = _geometry_text(frame=coords, normal=coords, geometry=coords)
+    _write_settings(tmp_path, {"layout": {"window": text}})
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        # Qt may move an off-screen saved position into the available screen;
+        # the serialized structure and restored size remain deterministic.
+        assert win.size() == QSize(720, 560)
+        assert not win.isMaximized()
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        pytest.param((-1000, 100, -281, 659), id="left_of_origin"),
+        pytest.param((100, -1000, 819, -441), id="above_origin"),
+    ],
+)
+def test_pdf_preview_restores_valid_negative_coordinate_geometry(tmp_path, coords):
+    _app()
+    root, archive_rel = _preview_root(tmp_path)
+    text = _geometry_text(frame=coords, normal=coords, geometry=coords)
+    tab = _tab_with_preview(root, archive_rel)
+    try:
+        tab.restore_layout({"pdf": text})
+        assert tab.pdf_geometry == text
+        tab.open_pdf()
+        assert tab.pdf_window is not None
+        # Qt may adjust the saved screen position, but the size is preserved.
+        assert tab.pdf_window.size() == QSize(720, 560)
+        assert tab.pdf_window.image._source is not None
+        assert not tab.pdf_window.image._source.isNull()
+        assert tab.pdf_geometry == text
+    finally:
+        if tab.pdf_window is not None:
+            tab.pdf_window.close()
+
+
+def test_invalid_rectangle_pdf_geometry_opens_preview_with_default_size(tmp_path):
+    _app()
+    root, archive_rel = _preview_root(tmp_path)
+    invalid = _geometry_text(frame=(500, 100, 100, 659))
+    tab = _tab_with_preview(root, archive_rel)
+    try:
+        tab.restore_layout({"pdf": invalid})
+        assert tab.pdf_geometry is None
+        tab.open_pdf()
+        assert tab.pdf_window is not None
+        assert tab.pdf_window.size() == QSize(*PdfWindow.DEFAULT_SIZE)
+        assert tab.pdf_window.image._source is not None
+        assert not tab.pdf_window.image._source.isNull()
+        assert tab.pdf_geometry is None
+    finally:
+        if tab.pdf_window is not None:
+            tab.pdf_window.close()
+
+
+@pytest.mark.parametrize("corrupt_component", ["window", "pdf"])
+def test_invalid_rectangle_recovery_preserves_other_components(
+    monkeypatch, tmp_path, corrupt_component
+):
+    _app()
+    valid_window, expected_window = _valid_window_geometry()
+    valid_sections = _custom_sections_state()
+    valid_pdf, _expected_pdf = _valid_pdf_geometry()
+    invalid_rectangle = _geometry_text(
+        frame=(500, 100, 100, 659),
+        normal=_DEFAULT_RECT,
+        geometry=_DEFAULT_RECT,
+    )
+    layout = {"window": valid_window, "sections": valid_sections, "pdf": valid_pdf}
+    if corrupt_component == "window":
+        layout["window"] = invalid_rectangle
+    else:
+        layout["pdf"] = invalid_rectangle
     _write_settings(
         tmp_path,
         {
