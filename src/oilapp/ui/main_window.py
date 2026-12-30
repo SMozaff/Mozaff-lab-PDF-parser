@@ -38,7 +38,7 @@ from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QMessageBox, QMainWindow, QPushButton, QScrollArea, QSplitter,
+    QLabel, QLineEdit, QMenu, QMessageBox, QMainWindow, QPushButton, QScrollArea, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -48,6 +48,7 @@ from oilapp.ui.widgets import FlagGuideDialog, Foldable, ScaledImage
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
+from oilapp.ui.review_layout import PdfWindow, SectionArea, decode, encode
 from oilapp.organizer import organize, start_over
 from oilapp.review import Memory, build_items, extract, merge_items, render_page
 from oilapp.tracker import derive_blank_template
@@ -302,22 +303,11 @@ class ReviewTab(QWidget):
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels([tr(c) for c in COLUMNS])
-        self.table.itemSelectionChanged.connect(self.show_preview)
-
-        self.preview = ScaledImage(tr("Select a row to preview its PDF page."), fit_width=True)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(self.preview)
-
-        split = QSplitter()
-        split.addWidget(self.table)
-        split.addWidget(scroll)
-        split.setSizes([600, 400])
+        self.table.cellDoubleClicked.connect(lambda _r, _c: self.open_pdf())
 
         self.result = QTextEdit(readOnly=True)
 
-        lay = QVBoxLayout(self)
-        lay.addWidget(_step_label(
+        guide = _step_label(
             "2-4", tr("Choose output, review, and merge"),
             tr("First choose where the results go: <b>New file</b> creates a "
             "fresh Excel file with the exact same layout as the real "
@@ -331,29 +321,57 @@ class ReviewTab(QWidget):
             "<b>Step 3 \u2014 Check the rows:</b> use the filter and checkboxes "
             "to pick which rows to keep. A row with a flag (e.g. an asset "
             "that couldn't be matched, or text the parser couldn't read) "
-            "needs a look \u2014 select it, check its PDF preview on the "
-            "right, and use \u201cEdit field...\u201d / "
+            "needs a look \u2014 double-click it (or click \u201cReview PDF\u201d) "
+            "to see its PDF page, and use \u201cEdit field...\u201d / "
             "\u201cResolve text...\u201d to fix it.<br>"
             "<b>Step 4 \u2014 Merge:</b> once the checked rows look right, click "
             "\u201cMerge selected into output\u201d. This only fills blank cells "
             "or adds new rows \u2014 it never overwrites a cell that already "
             "has a different value; those are reported instead, never "
-            "silently changed.")))
-        lay.addLayout(tracker_row)
-        lay.addLayout(top)
-        lay.addLayout(tools)
+            "silently changed."))
+
+        pdf_btn = QPushButton(tr("Review PDF"))
+        pdf_btn.clicked.connect(self.open_pdf)
+        tools.insertWidget(0, pdf_btn)
+        self.pdf_window = None
+        self.pdf_geometry = None
+
+        output = QWidget()
+        output.setLayout(tracker_row)
+        actions = QWidget()
+        actions_lay = QVBoxLayout(actions)
+        actions_lay.addLayout(top)
+        actions_lay.addLayout(tools)
         lower = QWidget()
         lower_lay = QVBoxLayout(lower)
-        lower_lay.setContentsMargins(0, 0, 0, 0)
         lower_lay.addWidget(merge_btn)
         lower_lay.addWidget(self.result)
-        rows = QSplitter(Qt.Vertical)  # drag to resize the table against the log
-        rows.addWidget(split)
-        rows.addWidget(lower)
-        rows.setSizes([420, 160])
-        rows.setChildrenCollapsible(False)
-        split.setMinimumHeight(220)
-        lay.addWidget(rows, 1)
+
+        self.sections = SectionArea()
+        self.sections.add_section("guide", tr("Instructions"), guide)
+        self.sections.add_section("output", tr("Output file"), output)
+        self.sections.add_section("actions", tr("Tools"), actions)
+        self.sections.add_section("table", tr("Samples"), self.table, scroll=False)
+        self.sections.add_section("log", tr("Merge and log"), lower)
+        self.sections.set_default([180, 60, 100, 320, 160])
+
+        # hidden sections are brought back from this menu
+        menu = QMenu(self)
+        for dock in self.sections.docks:
+            menu.addAction(dock.toggleViewAction())
+        sections_btn = QPushButton(tr("Sections"))
+        sections_btn.setMenu(menu)
+        reset_btn = QPushButton(tr("Reset layout"))
+        reset_btn.clicked.connect(self.reset_layout)
+        self.reset_btn = reset_btn
+        bar = QHBoxLayout()
+        bar.addStretch(1)
+        bar.addWidget(sections_btn)
+        bar.addWidget(reset_btn)
+
+        lay = QVBoxLayout(self)
+        lay.addLayout(bar)
+        lay.addWidget(self.sections, 1)
 
         self._load_remembered_tracker()
 
@@ -496,19 +514,43 @@ class ReviewTab(QWidget):
         for r, it in enumerate(getattr(self, "_row_items", [])):
             it.selected = self.table.item(r, 0).checkState() == Qt.Checked
 
-    def show_preview(self):
-        rows = self.table.selectionModel().selectedRows()
+    def open_pdf(self):
+        rows = self.table.selectionModel().selectedRows() or self.table.selectionModel().selectedIndexes()
         if not rows:
+            self.result.append(tr("Select a row first."))
             return
         it = self._row_items[rows[0].row()]
         try:
             png = render_page(self.root(), it.archive_path, it.page)
         except Exception as exc:  # noqa: BLE001
-            self.preview.setText(tr("Preview failed: {msg}").format(msg=exc))
+            self.result.append(tr("Preview failed: {msg}").format(msg=exc))
             return
+        if self.pdf_window is None:
+            self.pdf_window = PdfWindow(self)
+            if self.pdf_geometry:
+                self.pdf_window.restoreGeometry(decode(self.pdf_geometry))
         pix = QPixmap()
         pix.loadFromData(png, "PNG")
-        self.preview.set_image(pix)
+        self.pdf_window.setWindowTitle(f"{tr('Review PDF')} - {it.lab_id}")
+        self.pdf_window.image.set_image(pix)
+        self.pdf_window.show()
+        self.pdf_window.raise_()
+        self.pdf_window.activateWindow()
+
+    def save_layout(self) -> dict:
+        if self.pdf_window is not None:
+            self.pdf_geometry = encode(self.pdf_window.saveGeometry())
+        return {"sections": self.sections.save(), "pdf": self.pdf_geometry}
+
+    def restore_layout(self, data: dict):
+        self.sections.restore(data.get("sections"))
+        self.pdf_geometry = data.get("pdf")
+
+    def reset_layout(self):
+        self.sections.reset()
+        self.pdf_geometry = None
+        if self.pdf_window is not None:
+            self.pdf_window.resize(*PdfWindow.DEFAULT_SIZE)
 
     def edit_field(self):
         """Reviewer correction to one top-block field of the selected row's
@@ -652,7 +694,7 @@ class MainWindow(QMainWindow):
         organize_tab = OrganizeTab(self.root_edit)
         organize_tab.started_over.connect(self.review.reset_review)
         tabs.addTab(_scrollable(organize_tab), tr("1. Organize"))
-        tabs.addTab(_scrollable(self.review), tr("2-4. Review && Merge"))
+        tabs.addTab(self.review, tr("2-4. Review && Merge"))
         central = QWidget()
         lay = QVBoxLayout(central)
         lay.addWidget(intro)
@@ -660,6 +702,24 @@ class MainWindow(QMainWindow):
         lay.addWidget(tabs, 1)
         self.setCentralWidget(central)
         self.resize(1200, 750)
+        self.review.reset_btn.clicked.connect(self._reset_window)
+        layout = read_settings(_first_run_marker()).get("layout")
+        if isinstance(layout, dict):
+            self.restoreGeometry(decode(layout.get("window")))
+            self.review.restore_layout(layout)
+
+    def _reset_window(self):
+        self.showNormal()
+        self.resize(1200, 750)
+
+    def closeEvent(self, ev):
+        if self.isVisible():
+            data = {"window": encode(self.saveGeometry()), **self.review.save_layout()}
+            try:
+                save_setting(_first_run_marker(), "layout", data)
+            except OSError:
+                pass  # not fatal: the layout is just not remembered
+        super().closeEvent(ev)
 
     def show_about(self):
         from oilapp.ui.about import AboutDialog

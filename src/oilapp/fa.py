@@ -47,10 +47,9 @@ FA = {
     "Resolve text...": "اصلاح متن ناخوانا...",
     "4. Merge selected into output": "۴. ادغام موارد انتخاب‌شده در خروجی",
     "Flag guide (F1)": "راهنمای پرچم‌ها (F1)",
-    "Select a row to preview its PDF page.": "برای دیدن صفحهٔ PDF یک ردیف را انتخاب کنید.",
     "Output file:": "فایل خروجی:",
     "Choose output, review, and merge": "انتخاب خروجی، بازبینی و ادغام",
-    "First choose where the results go: <b>New file</b> creates a fresh Excel file with the exact same layout as the real tracker, at a location you pick. <b>Existing file</b> lets you point at any file already in that format — a file from an earlier run, or the real hand-maintained tracker — and adds to it instead. Your last choice is shown as a starting point, but you choose again every time.<br><b>Step 2 — Build review:</b> once an output file is chosen, click “Build review” to load one row per sample.<br><b>Step 3 — Check the rows:</b> use the filter and checkboxes to pick which rows to keep. A row with a flag (e.g. an asset that couldn't be matched, or text the parser couldn't read) needs a look — select it, check its PDF preview on the right, and use “Edit field...” / “Resolve text...” to fix it.<br><b>Step 4 — Merge:</b> once the checked rows look right, click “Merge selected into output”. This only fills blank cells or adds new rows — it never overwrites a cell that already has a different value; those are reported instead, never silently changed.": "ابتدا مشخص کنید نتایج کجا نوشته شود: <b>فایل جدید</b> یک فایل Excel تازه با همان ساختار فایل اصلی در محل دلخواه می‌سازد. <b>فایل موجود</b> فایلی را که همین ساختار را دارد (خروجی اجرای قبلی یا فایل اصلی دستی) باز می‌کند و به آن اضافه می‌کند. انتخاب قبلی نشان داده می‌شود، اما هر بار باید دوباره انتخاب کنید.<br><b>گام ۲ — ساخت فهرست بازبینی:</b> پس از انتخاب فایل خروجی، آن را بزنید تا برای هر نمونه یک ردیف نمایش داده شود.<br><b>گام ۳ — بررسی ردیف‌ها:</b> با فیلتر و کادرهای انتخاب مشخص کنید کدام ردیف‌ها بمانند. ردیف پرچم‌دار (مثلاً دستگاه بدون کد یا متنی که خوانده نشده) باید بررسی شود: آن را انتخاب کنید، پیش‌نمایش PDF را ببینید و با «ویرایش فیلد» یا «اصلاح متن ناخوانا» درستش کنید.<br><b>گام ۴ — ادغام:</b> وقتی ردیف‌ها درست بودند «ادغام موارد انتخاب‌شده در خروجی» را بزنید. فقط خانه‌های خالی پر و ردیف‌های جدید اضافه می‌شوند؛ خانه‌ای که مقدار متفاوتی دارد هرگز بازنویسی نمی‌شود و فقط گزارش می‌شود.",
+    "First choose where the results go: <b>New file</b> creates a fresh Excel file with the exact same layout as the real tracker, at a location you pick. <b>Existing file</b> lets you point at any file already in that format — a file from an earlier run, or the real hand-maintained tracker — and adds to it instead. Your last choice is shown as a starting point, but you choose again every time.<br><b>Step 2 — Build review:</b> once an output file is chosen, click “Build review” to load one row per sample.<br><b>Step 3 — Check the rows:</b> use the filter and checkboxes to pick which rows to keep. A row with a flag (e.g. an asset that couldn't be matched, or text the parser couldn't read) needs a look — double-click it (or click “Review PDF”) to see its PDF page, and use “Edit field...” / “Resolve text...” to fix it.<br><b>Step 4 — Merge:</b> once the checked rows look right, click “Merge selected into output”. This only fills blank cells or adds new rows — it never overwrites a cell that already has a different value; those are reported instead, never silently changed.": "ابتدا مشخص کنید نتایج کجا نوشته شود: <b>فایل جدید</b> یک فایل Excel تازه با همان ساختار فایل اصلی در محل دلخواه می‌سازد. <b>فایل موجود</b> فایلی را که همین ساختار را دارد (خروجی اجرای قبلی یا فایل اصلی دستی) باز می‌کند و به آن اضافه می‌کند. انتخاب قبلی نشان داده می‌شود، اما هر بار باید دوباره انتخاب کنید.<br><b>گام ۲ — ساخت فهرست بازبینی:</b> پس از انتخاب فایل خروجی، آن را بزنید تا برای هر نمونه یک ردیف نمایش داده شود.<br><b>گام ۳ — بررسی ردیف‌ها:</b> با فیلتر و کادرهای انتخاب مشخص کنید کدام ردیف‌ها بمانند. ردیف پرچم‌دار (مثلاً دستگاه بدون کد یا متنی که خوانده نشده) باید بررسی شود: برای دیدن صفحهٔ PDF روی آن دوبار کلیک کنید (یا «بازبینی PDF» را بزنید) و با «ویرایش فیلد» یا «اصلاح متن ناخوانا» درستش کنید.<br><b>گام ۴ — ادغام:</b> وقتی ردیف‌ها درست بودند «ادغام موارد انتخاب‌شده در خروجی» را بزنید. فقط خانه‌های خالی پر و ردیف‌های جدید اضافه می‌شوند؛ خانه‌ای که مقدار متفاوتی دارد هرگز بازنویسی نمی‌شود و فقط گزارش می‌شود.",
     "Create new output file": "ساخت فایل خروجی جدید",
     "Excel (*.xlsx)": "Excel (*.xlsx)",
     "Existing output file (.xlsx)": "فایل خروجی موجود (.xlsx)",
@@ -240,3 +239,14 @@ FA = {
     "2-4. Review && Merge": "۲ تا ۴. بازبینی و ادغام",
     "OilApp folder": "انتخاب پوشهٔ کاری",
 }
+
+FA.update({
+    "Review PDF": "بازبینی PDF",
+    "Instructions": "راهنما",
+    "Output file": "فایل خروجی",
+    "Tools": "ابزارها",
+    "Samples": "نمونه‌ها",
+    "Merge and log": "ادغام و گزارش",
+    "Sections": "بخش‌ها",
+    "Reset layout": "بازنشانی چیدمان",
+})
