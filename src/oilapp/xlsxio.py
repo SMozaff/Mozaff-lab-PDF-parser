@@ -21,8 +21,94 @@ class Formula(str):
     """A cell formula, without the leading "="."""
 
 
+class ExistingFormula:
+    """A formula cell already in the workbook, kept with its raw XML.
+
+    It is always occupied for merge purposes, independent of whether it has a
+    cached result. `cached` is for comparison/display only; writing reuses
+    `raw_xml` untouched, preserving the expression, cached value, type and
+    formula attributes.
+    """
+
+    def __init__(self, raw_xml, cached=None, expression=""):
+        self.raw_xml = raw_xml
+        self.cached = cached
+        self.expression = expression
+
+    def __bool__(self):
+        return True
+
+    def __str__(self):
+        return "" if self.cached is None else str(self.cached)
+
+    def __repr__(self):
+        return f"ExistingFormula({self.expression!r}, cached={self.cached!r})"
+
+
+class SheetRow(dict):
+    """A sheet row read with the raw XML needed for a surgical merge rewrite."""
+
+    def __init__(self, values, *, raw_xml, raw_cells, row_number):
+        super().__init__(values)
+        self.raw_xml = raw_xml
+        self.raw_cells = raw_cells  # header -> original <c>...</c>
+        self.row_number = row_number
+        self.updated = set()  # headers the import legitimately filled
+
+
 def _attrs(tag):
     return {k: unescape(v) for k, v in re.findall(r'([\w:]+)="([^"]*)"', tag)}
+
+
+def _cell_display(attrs, inner, shared):
+    t = attrs.get("t")
+    if t == "inlineStr":
+        return "".join(unescape(x) for x in
+                       re.findall(r"<(?:[\w]+:)?t\b[^>]*>([^<]*)<", inner))
+    vm = re.search(r"<(?:[\w]+:)?v\b[^>]*>(.*?)</(?:[\w]+:)?v>", inner, re.S)
+    if vm is None:
+        return ""
+    raw = unescape(vm.group(1))
+    if t == "s":
+        try:
+            return shared[int(raw)]
+        except (ValueError, IndexError):
+            return raw
+    if t == "b":
+        return raw in ("1", "true", "TRUE")
+    if t in ("str", "e"):
+        return raw
+    if t in (None, "n"):
+        if re.fullmatch(r"-?(0|[1-9]\d*)", raw):
+            return int(raw)
+        if re.fullmatch(r"-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?", raw):
+            return float(raw)
+    return raw
+
+
+def _parse_cells(inner, prefix, shared):
+    cells = []
+    next_col = 1
+    for m in re.finditer(rf'<{prefix}c\b([^>]*?)(?:/>|>(.*?)</{prefix}c>)', inner, re.S):
+        attrs = _attrs(m.group(1))
+        ref = attrs.get("r")
+        if ref:
+            col = column_index_from_string(re.match(r"[A-Z]+", ref).group(0))
+        else:
+            col = next_col
+        next_col = col + 1
+        raw = m.group(0)
+        content = m.group(2) or ""
+        if re.search(rf"<{prefix}f\b", content):
+            fm = re.search(rf"<{prefix}f\b[^>]*>(.*?)</{prefix}f>", content, re.S)
+            expression = unescape(fm.group(1)) if fm else ""
+            has_cache = bool(re.search(rf"<{prefix}v\b", content))
+            cached = _cell_display(attrs, content, shared) if has_cache else None
+            value = ExistingFormula(raw, cached=cached, expression=expression)
+        else:
+            value = _cell_display(attrs, content, shared)
+        cells.append((col, attrs, raw, value))
+    return cells
 
 
 class Book:
@@ -66,14 +152,73 @@ class Book:
                 return target
         raise ValueError(f"{self.path.name}: sheet {name!r} has no table")
 
-    def layout(self, name, header_row):
-        """{header text: (column number, header style, data style, width)}."""
-        xml = self.text(self.sheet_part(name))
+    def _shared_strings(self):
         shared = []
         if "xl/sharedStrings.xml" in self.parts:
             for si in re.findall(r"<(?:\w+:)?si\b[^>]*>(.*?)</(?:\w+:)?si>",
                                  self.text("xl/sharedStrings.xml"), re.S):
                 shared.append(unescape("".join(re.findall(r"<(?:\w+:)?t\b[^>]*>([^<]*)<", si))))
+        return shared
+
+    def read_table(self, name, header_row):
+        """Read a sheet table with raw row/cell XML metadata.
+
+        Values are display/cached values (formula cells become ExistingFormula
+        placeholders carrying their cached result); raw XML lets set_table keep
+        untouched cells byte-exact while replacing only updated cells.
+        """
+        xml = self.text(self.sheet_part(name))
+        prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+        shared = self._shared_strings()
+        parsed_rows = []
+        for m in re.finditer(rf'<{prefix}row\b([^>]*?)(?:/>|>(.*?)</{prefix}row>)', xml, re.S):
+            a = _attrs(m.group(1))
+            if "r" not in a:
+                continue
+            parsed_rows.append((int(a["r"]), m.group(0), m.group(2) or ""))
+
+        header_cols = None
+        for rnum, _raw, inner in parsed_rows:
+            if rnum != header_row:
+                continue
+            header_cells = _parse_cells(inner, prefix, shared)
+            if any(isinstance(value, ExistingFormula) for _c, _a, _r, value in header_cells):
+                raise ValueError(
+                    f"{self.path.name}: formula in header row of sheet {name!r} "
+                    "cannot be preserved safely by the merge writer")
+            header_cols = [(col, str(value)) for col, _a, _r, value in header_cells
+                           if value not in (None, "")]
+            break
+        if header_cols is None:
+            return [], []
+        headers = [h for _col, h in header_cols]
+        rows = []
+        for rnum, raw, inner in parsed_rows:
+            if rnum <= header_row:
+                continue
+            by_col = {col: (attrs, cell_raw, value)
+                      for col, attrs, cell_raw, value in _parse_cells(inner, prefix, shared)}
+            values = {}
+            raw_cells = {}
+            for col, header in header_cols:
+                if col in by_col:
+                    _attrs_, cell_raw, value = by_col[col]
+                    values[header] = value
+                    raw_cells[header] = cell_raw
+                else:
+                    values[header] = ""
+            if any(v != "" for v in values.values()):
+                rows.append(SheetRow(values, raw_xml=raw, raw_cells=raw_cells, row_number=rnum))
+            elif re.search(rf"<{prefix}f\b", inner):
+                raise ValueError(
+                    f"{self.path.name}: formula in row {rnum} of sheet {name!r} is "
+                    "outside the table data and cannot be preserved safely by the merge writer")
+        return headers, rows
+
+    def layout(self, name, header_row):
+        """{header text: (column number, header style, data style, width)}."""
+        xml = self.text(self.sheet_part(name))
+        shared = self._shared_strings()
         cells = {}
         for r in (header_row, header_row + 1):
             row = re.search(rf'<(?:\w+:)?row\b[^>]*\br="{r}"[^>]*?(?<!/)>(.*?)</(?:\w+:)?row>', xml, re.S)
@@ -96,19 +241,23 @@ class Book:
             for col, (style, value) in cells[header_row].items() if value
         }
 
-    def set_table(self, name, header_row, headers, rows, *, first_col=1, styles=None, cf=()):
+    def set_table(self, name, header_row, headers, rows, *, first_col=1, styles=None, cf=(),
+                  preserved=None):
         """Replace the header row and every row below it with `rows` (one list of
         values per row, in header order). styles: {header: (header style, data
         style, width)}. cf: [(header, [(formula using {c} for the column, dxf)])].
+        preserved: optional SheetRow entries aligned with rows; untouched cells
+        keep their original raw XML and only `SheetRow.updated` cells are rewritten.
         A table needs at least one data row, so an empty one keeps a blank row."""
         part = self.sheet_part(name)
         table = self.table_part(name)
         xml = self.text(part)
         prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
         styles = styles or {}
-        rows = rows or [[""] * len(headers)]
+        rows = list(rows) if rows else [[""] * len(headers)]
+        preserved = list(preserved) if preserved else []
         letters = [get_column_letter(first_col + i) for i in range(len(headers))]
-        first_data, last_row = header_row + 1, header_row + len(rows)
+        first_data = header_row + 1
 
         def cell(ref, value, style):
             s = f' s="{style}"' if style is not None else ""
@@ -125,13 +274,57 @@ class Book:
                             for i, v in enumerate(values))
             return f'<{prefix}row r="{number}">{cells}</{prefix}row>'
 
+        def updated_row_xml(pres, values):
+            out = pres.raw_xml
+            updated_cols = []
+            for header in pres.updated:
+                if header in headers:
+                    updated_cols.append((first_col + headers.index(header), header))
+            for col, header in sorted(updated_cols):
+                idx = col - first_col
+                old = pres.raw_cells.get(header)
+                if old is not None:
+                    style = _attrs(old.split(">", 1)[0]).get("s")
+                else:
+                    style = styles.get(header, (None, None, None))[1]
+                ref = f"{get_column_letter(col)}{pres.row_number}"
+                new_cell = cell(ref, values[idx], style)
+                if old is not None and old in out:
+                    out = out.replace(old, new_cell, 1)
+                    continue
+                close = f"</{prefix}row>"
+                if close not in out:
+                    out = re.sub(rf'<{prefix}row\b([^>]*?)/>',
+                                 lambda m: f'<{prefix}row{m.group(1)}>{new_cell}</{prefix}row>',
+                                 out, count=1)
+                    continue
+                insert_at = out.index(close)
+                for m in re.finditer(rf'<{prefix}c\b([^>]*?)(?:/>|>.*?</{prefix}c>)', out, re.S):
+                    ref_attr = _attrs(m.group(1)).get("r", "")
+                    letters = re.match(r"[A-Z]+", ref_attr)
+                    if letters and column_index_from_string(letters.group(0)) > col:
+                        insert_at = m.start()
+                        break
+                out = out[:insert_at] + new_cell + out[insert_at:]
+            return out
+
         # Keep the title rows above the header; drop everything from the header down.
         def keep(match):
             return match.group(0) if int(match.group(1)) < header_row else ""
 
         xml = re.sub(rf'<{prefix}row\b[^>]*?\br="(\d+)"[^>]*?(?:/>|>.*?</{prefix}row>)', keep, xml, flags=re.S)
-        body = row_xml(header_row, headers, 0) + "".join(
-            row_xml(first_data + i, r, 1) for i, r in enumerate(rows))
+        data_rows = []
+        next_row = first_data
+        for i, values in enumerate(rows):
+            pres = preserved[i] if i < len(preserved) else None
+            if pres is not None:
+                data_rows.append(updated_row_xml(pres, values) if pres.updated else pres.raw_xml)
+                next_row = max(next_row, pres.row_number + 1)
+            else:
+                data_rows.append(row_xml(next_row, values, 1))
+                next_row += 1
+        last_row = next_row - 1
+        body = row_xml(header_row, headers, 0) + "".join(data_rows)
         if f"</{prefix}sheetData>" not in xml:
             xml = re.sub(rf"<{prefix}sheetData\s*/>", f"<{prefix}sheetData></{prefix}sheetData>", xml)
         xml = xml.replace(f"</{prefix}sheetData>", body + f"</{prefix}sheetData>")

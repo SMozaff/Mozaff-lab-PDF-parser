@@ -1,7 +1,7 @@
 """Sheets derived from 'Oil samples'. Rebuilt from all its rows on every merge,
 so Sample report, Machine history and Machine index are never behind it."""
 from .mapping import OIL_SAMPLES_HEADERS
-from .xlsxio import Formula
+from .xlsxio import ExistingFormula, Formula
 
 OIL_HEADER_ROW = 3
 VIEW_HEADER_ROW = 7
@@ -30,8 +30,14 @@ NOTES = {
 }
 
 
+def _display(value):
+    if isinstance(value, ExistingFormula):
+        return "" if value.cached is None else value.cached
+    return value
+
+
 def _text(row, header):
-    return str(row.get(header) or "")
+    return str(_display(row.get(header)) or "")
 
 
 def _col(header):
@@ -42,8 +48,10 @@ def _col(header):
 
 def report_rows(rows):
     out = []
+    next_oil = OIL_HEADER_ROW + 1
     for i, row in enumerate(rows):
-        oil = OIL_HEADER_ROW + 1 + i
+        oil = row.row_number if hasattr(row, "row_number") else next_oil
+        next_oil = oil + 1
         here = VIEW_HEADER_ROW + 1 + i
         values = []
         for header in REPORT_HEADERS:
@@ -69,7 +77,7 @@ def _by_machine(rows):
 
 
 def history_rows(rows):
-    return [[row.get(h, "") for h in HISTORY_HEADERS] for row in _by_machine(rows)]
+    return [[_display(row.get(h, "")) for h in HISTORY_HEADERS] for row in _by_machine(rows)]
 
 
 def index_rows(rows):

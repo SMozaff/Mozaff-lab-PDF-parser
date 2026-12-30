@@ -19,7 +19,7 @@ from .flags import check_measurement_contradiction
 from .i18n import tr
 from .mapping import OIL_SAMPLES_HEADERS, NEVER_FILLED, sample_records
 from .views import OIL_HEADER_ROW, rebuild
-from .xlsxio import Book
+from .xlsxio import Book, SheetRow
 
 IMPORT_LOG_HEADERS = [
     "Lab ID", "Import result", "Record ID", "PDF Serial Number", "PDF Starting Page",
@@ -122,7 +122,10 @@ def _number(value):
 
 
 def _write(book: Book, oil_rows, log_rows):
-    oil_rows = [{h: (_number(v) if h in _NUMERIC else v) for h, v in r.items()} for r in oil_rows]
+    for r in oil_rows:
+        for h in list(r):
+            if h in _NUMERIC:
+                r[h] = _number(r[h])
     for name, header_row, headers, rows in (
         ("Oil samples", OIL_HEADER_ROW, OIL_SAMPLES_HEADERS, oil_rows),
         ("PDF Import Log", 1, IMPORT_LOG_HEADERS, log_rows),
@@ -132,8 +135,10 @@ def _write(book: Book, oil_rows, log_rows):
         if name == "Oil samples":
             cf = [("Lab status", [('OR({c}="Warning",{c}="Critical")', 8),
                                   ('{c}="Caution / Borderline"', 7)])]
+        preserved = [r if isinstance(r, SheetRow) else None for r in rows]
         book.set_table(name, header_row, headers,
-                       [[r.get(h, "") for h in headers] for r in rows], styles=styles, cf=cf)
+                       [[r.get(h, "") for h in headers] for r in rows], styles=styles, cf=cf,
+                       preserved=preserved if any(preserved) else None)
     rebuild(book, oil_rows)
 
 
@@ -170,8 +175,9 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
     check_not_locked(tracker)
     oil_headers(tracker)
     backup(tracker, Path(backups_dir))
-    _, oil_rows = read_rows(tracker, "Oil samples", OIL_HEADER_ROW)
-    _, log_rows = read_rows(tracker, "PDF Import Log", 1)
+    book = Book(tracker)
+    _, oil_rows = book.read_table("Oil samples", OIL_HEADER_ROW)
+    _, log_rows = book.read_table("PDF Import Log", 1)
     by_lab_id = {str(r["Lab ID"]): r for r in oil_rows if r["Lab ID"] != ""}
 
     reports = []
@@ -190,7 +196,6 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
         if progress:
             progress(i, len(groups), serial, archive_path, report)
 
-    book = Book(tracker)
     _write(book, oil_rows, log_rows)
     check_not_locked(tracker)
     book.save(tracker)
@@ -235,6 +240,8 @@ def _merge_record(rec, case, serial, archive_path, oil_rows, log_rows, by_lab_id
             existing = row.get(h, "")
             if existing == "":
                 row[h] = parsed
+                if hasattr(row, "updated"):
+                    row.updated.add(h)
                 report.filled_cells += 1
                 updated.append(i)
             elif h not in PROVENANCE:  # where a copy came from is not a disagreement
