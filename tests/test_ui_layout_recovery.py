@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QByteArray, QSize, Qt  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
@@ -93,6 +92,7 @@ def _make_custom_sections(area: SectionArea) -> None:
     area.docks[0].hide()
     area.docks[2].setFloating(True)
     area.addDockWidget(Qt.LeftDockWidgetArea, area.docks[3])
+    area.resizeDocks([area.docks[1], area.docks[4]], [80, 260], Qt.Vertical)
     _app().processEvents()
 
 
@@ -103,6 +103,16 @@ def _custom_sections_state() -> str:
         return area.save()
     finally:
         area.close()
+
+
+def _truncated_dock_state():
+    area = _section_area()
+    try:
+        raw = bytes(area.saveState(STATE_VERSION))
+    finally:
+        area.close()
+    assert len(raw) > 8
+    return raw[:8]
 
 
 def _assert_default_sections(area: SectionArea) -> None:
@@ -122,9 +132,9 @@ def _assert_custom_sections(area: SectionArea) -> None:
     assert all(area.dockWidgetArea(d) != Qt.NoDockWidgetArea for d in area.docks)
 
 
-def _valid_window_geometry():
+def _valid_window_geometry(width=720, height=560):
     probe = QMainWindow()
-    probe.resize(720, 560)
+    probe.resize(width, height)
     probe.show()
     _app().processEvents()
     expected = probe.size()
@@ -142,6 +152,25 @@ def _valid_pdf_geometry():
     text = encode(probe.saveGeometry())
     probe.close()
     return text, expected
+
+
+def _window_geometry_bytes(state: str = "normal") -> bytes:
+    _app()
+    probe = QMainWindow()
+    probe.resize(720, 560)
+    probe.show()
+    if state == "maximized":
+        probe.showMaximized()
+    elif state == "fullscreen":
+        probe.showFullScreen()
+    _app().processEvents()
+    data = bytes(probe.saveGeometry())
+    probe.close()
+    _app().processEvents()
+    assert len(data) == 66
+    assert data[:4] == b"\x01\xd9\xd0\xcb"
+    assert data[4:8] == b"\x00\x03\x00\x00"
+    return data
 
 
 def _invalid_geometry_values():
@@ -225,6 +254,7 @@ def test_valid_custom_dock_layout_round_trip():
         target.restore(saved)
         _app().processEvents()
         _assert_custom_sections(target)
+        assert target.save() == saved
     finally:
         target.close()
 
@@ -307,6 +337,155 @@ def test_invalid_qt_geometry_recovers_to_default_window(monkeypatch, tmp_path, b
         win.close()
 
 
+# C05.1. Geometry serialization format and truncation validation
+@pytest.mark.parametrize("major,expected_length", [(1, 46), (2, 50), (3, 66)])
+def test_supported_geometry_serialization_versions_are_accepted(major, expected_length):
+    _app()
+    raw = bytearray(_window_geometry_bytes("normal")[:expected_length])
+    raw[4:6] = major.to_bytes(2, "big")
+
+    decoded = rl.decode_geometry(encode(QByteArray(bytes(raw))))
+    assert decoded is not None
+    target = QMainWindow()
+    try:
+        assert target.restoreGeometry(decoded) is True
+        assert target.size() == QSize(720, 560)
+    finally:
+        target.close()
+
+
+@pytest.mark.parametrize("major", [0, 4, 65535])
+def test_unsupported_geometry_serialization_versions_are_rejected(major):
+    _app()
+    raw = bytearray(_window_geometry_bytes("normal"))
+    raw[4:6] = major.to_bytes(2, "big")
+    _assert_layout_error(lambda: rl.decode_geometry(encode(QByteArray(bytes(raw)))))
+
+
+@pytest.mark.parametrize(
+    "state,cut_lengths",
+    [
+        (
+            "normal",
+            (0, 1, 3, 4, 5, 6, 7, 8, 23, 24, 39, 40, 44, 45, 46, 49, 50, 58, 62, 65),
+        ),
+        ("maximized", tuple(range(44, 66))),
+        ("fullscreen", tuple(range(44, 66))),
+    ],
+)
+def test_truncated_genuine_geometry_payloads_are_rejected(state, cut_lengths):
+    _app()
+    full = _window_geometry_bytes(state)
+    assert rl.decode_geometry(encode(QByteArray(full))) is not None
+    for cut in cut_lengths:
+        try:
+            rl.decode_geometry(encode(QByteArray(full[:cut])))
+        except rl.LayoutValidationError:
+            continue
+        pytest.fail(f"{state} geometry truncated to {cut} bytes was accepted")
+
+
+@pytest.mark.parametrize(
+    "state,cut",
+    [
+        ("normal", 40),
+        ("normal", 65),
+        ("maximized", 45),
+        ("maximized", 50),
+        ("maximized", 65),
+        ("fullscreen", 46),
+        ("fullscreen", 50),
+        ("fullscreen", 65),
+    ],
+)
+def test_truncated_genuine_geometry_recovers_to_default_window(
+    monkeypatch, tmp_path, state, cut
+):
+    _app()
+    bad_window_geometry = encode(QByteArray(_window_geometry_bytes(state)[:cut]))
+    _write_settings(tmp_path, {"layout": {"window": bad_window_geometry}})
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(win)
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize(
+    "state,cut",
+    [
+        ("normal", 40),
+        ("normal", 65),
+        ("maximized", 45),
+        ("maximized", 50),
+        ("maximized", 65),
+        ("fullscreen", 46),
+        ("fullscreen", 50),
+        ("fullscreen", 65),
+    ],
+)
+def test_truncated_genuine_pdf_geometry_recovers_and_opens_preview(
+    tmp_path, state, cut
+):
+    _app()
+    root, archive_rel = _preview_root(tmp_path)
+    bad_pdf_geometry = encode(QByteArray(_window_geometry_bytes(state)[:cut]))
+    tab = _tab_with_preview(root, archive_rel)
+    try:
+        tab.restore_layout({"pdf": bad_pdf_geometry})
+        assert tab.pdf_geometry is None
+        tab.open_pdf()
+        assert tab.pdf_window is not None
+        assert tab.pdf_window.size() == QSize(*PdfWindow.DEFAULT_SIZE)
+        assert tab.pdf_window.image._source is not None
+        assert not tab.pdf_window.image._source.isNull()
+        assert tab.pdf_geometry is None
+    finally:
+        if tab.pdf_window is not None:
+            tab.pdf_window.close()
+
+
+@pytest.mark.parametrize("corrupt_component", ["window", "pdf"])
+def test_truncated_geometry_recovery_preserves_other_components(
+    monkeypatch, tmp_path, corrupt_component
+):
+    valid_window, expected_window = _valid_window_geometry()
+    valid_sections = _custom_sections_state()
+    valid_pdf, _expected_pdf = _valid_pdf_geometry()
+    truncated = encode(QByteArray(_window_geometry_bytes("maximized")[:50]))
+    layout = {"window": valid_window, "sections": valid_sections, "pdf": valid_pdf}
+    if corrupt_component == "window":
+        layout["window"] = truncated
+    else:
+        layout["pdf"] = truncated
+
+    _write_settings(
+        tmp_path,
+        {
+            "layout": layout,
+            "language": "fa",
+            "first_run_done": True,
+            "other_preference": {"keep": 1},
+        },
+    )
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        settings = json.loads(_settings_path(tmp_path).read_text(encoding="utf-8"))
+        assert settings["language"] == "fa"
+        assert settings["first_run_done"] is True
+        assert settings["other_preference"] == {"keep": 1}
+        if corrupt_component == "window":
+            assert win.size() == DEFAULT_WINDOW_SIZE
+            _assert_custom_sections(win.review.sections)
+            assert win.review.pdf_geometry == valid_pdf
+        else:
+            assert win.size() == expected_window
+            _assert_custom_sections(win.review.sections)
+            assert win.review.pdf_geometry is None
+    finally:
+        win.close()
+
+
 # G. Failed dock-state restoration
 def test_failed_dock_state_restoration_restores_default_sections():
     _app()
@@ -342,6 +521,86 @@ def test_incompatible_dock_state_version_restores_default_sections():
         _assert_default_sections(area)
     finally:
         area.close()
+
+
+# C05.2. Eight-byte truncated dock state
+def test_eight_byte_truncated_dock_state_restores_default_sections():
+    _app()
+    truncated = _truncated_dock_state()
+    assert len(truncated) == 8
+
+    area = _section_area()
+    try:
+        expected_names = [dock.objectName() for dock in area.docks]
+        _make_custom_sections(area)
+        assert area.docks[0].isHidden()
+        assert area.docks[2].isFloating()
+
+        area.restore(encode(QByteArray(truncated)))
+        _app().processEvents()
+
+        assert [dock.objectName() for dock in area.docks] == expected_names
+        assert set(expected_names) == set(SECTION_NAMES)
+        _assert_default_sections(area)
+    finally:
+        area.close()
+
+
+def test_eight_byte_truncated_dock_state_preserves_other_components(monkeypatch, tmp_path):
+    _app()
+    valid_window, expected_window = _valid_window_geometry(760, 700)
+    valid_pdf, expected_pdf = _valid_pdf_geometry()
+    truncated_sections = encode(QByteArray(_truncated_dock_state()))
+    _write_settings(
+        tmp_path,
+        {
+            "layout": {
+                "window": valid_window,
+                "sections": truncated_sections,
+                "pdf": valid_pdf,
+            },
+            "language": "fa",
+            "first_run_done": True,
+            "other_preference": "keep me",
+        },
+    )
+    archive = tmp_path / "Archive" / "1405-08"
+    archive.mkdir(parents=True)
+    shutil.copy2(PDF, archive / "OA-000001.pdf")
+
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        win.show()
+        _app().processEvents()
+        assert win.size() == expected_window
+        _assert_default_sections(win.review.sections)
+        assert win.review.pdf_geometry == valid_pdf
+        settings = json.loads(_settings_path(tmp_path).read_text(encoding="utf-8"))
+        assert settings["language"] == "fa"
+        assert settings["first_run_done"] is True
+        assert settings["other_preference"] == "keep me"
+
+        item = ReviewItem(
+            lab_id="65040197",
+            case_index=0,
+            is_history=False,
+            already_in_tracker=False,
+            flags=[],
+            selected=True,
+            archive_path="Archive/1405-08/OA-000001.pdf",
+            page=1,
+        )
+        win.review.items = [item]
+        win.review.cases = [{}]
+        win.review.refresh_table()
+        win.review.table.selectRow(0)
+        win.review.open_pdf()
+        assert win.review.pdf_window is not None
+        assert win.review.pdf_window.size() == expected_pdf
+    finally:
+        if win.review.pdf_window is not None:
+            win.review.pdf_window.close()
+        win.close()
 
 
 # I. Invalid PDF preview geometry
