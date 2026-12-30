@@ -34,7 +34,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
@@ -243,6 +243,7 @@ class ReviewTab(QWidget):
         self.items = []
         self.cases = []
         self.memory = None
+        self._row_items = []
 
         # Output file: New (derive_blank_template at a path the user picks)
         # or Existing (any already-existing output, including the real
@@ -311,6 +312,7 @@ class ReviewTab(QWidget):
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels([tr(c) for c in COLUMNS])
+        self.table.itemChanged.connect(self._on_selection_item_changed)
         self.table.cellDoubleClicked.connect(lambda _r, _c: self.open_pdf())
 
         self.result = QTextEdit(readOnly=True)
@@ -485,29 +487,58 @@ class ReviewTab(QWidget):
             yield it
 
     def refresh_table(self):
+        """Rebuild visible rows from ReviewItem.selected (model -> view)."""
         shown = list(self._shown())
-        self._row_items = shown  # set before rows change: selection signals read it
-        self.table.setRowCount(len(shown))
-        for r, it in enumerate(shown):
-            use = QTableWidgetItem()
-            use.setFlags(use.flags() | Qt.ItemIsUserCheckable)
-            use.setCheckState(Qt.Checked if it.selected else Qt.Unchecked)
-            if it.is_duplicate and self.exclude_dups.isChecked():
-                use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
-            self.table.setItem(r, 0, use)
-            kind = tr("history") if it.is_history else tr("current")
-            overrides_text = ", ".join(f"{tr(k)}={v}" for k, v in it.overrides.items())
-            cells = [it.lab_id, kind, tr("yes") if it.already_in_tracker else tr("no"),
-                     ", ".join(tr(flag) for flag in it.flags), overrides_text]
-            for c, text in enumerate(cells, start=1):
-                cell = QTableWidgetItem(str(text))
-                if c == 4 and it.flags:
-                    cell.setToolTip("\n\n".join(describe(f) for f in it.flags))
-                self.table.setItem(r, c, cell)
-        self.table.resizeColumnsToContents()
+        blocker = QSignalBlocker(self.table)
+        try:
+            self._row_items = []
+            self.table.setRowCount(len(shown))
+            for r, it in enumerate(shown):
+                use = QTableWidgetItem()
+                use.setFlags(use.flags() | Qt.ItemIsUserCheckable)
+                use.setCheckState(Qt.Checked if it.selected else Qt.Unchecked)
+                if it.is_duplicate and self.exclude_dups.isChecked():
+                    use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
+                self.table.setItem(r, 0, use)
+                kind = tr("history") if it.is_history else tr("current")
+                overrides_text = ", ".join(f"{tr(k)}={v}" for k, v in it.overrides.items())
+                cells = [it.lab_id, kind, tr("yes") if it.already_in_tracker else tr("no"),
+                         ", ".join(tr(flag) for flag in it.flags), overrides_text]
+                for c, text in enumerate(cells, start=1):
+                    cell = QTableWidgetItem(str(text))
+                    if c == 4 and it.flags:
+                        cell.setToolTip("\n\n".join(describe(f) for f in it.flags))
+                    self.table.setItem(r, c, cell)
+            self._row_items = shown
+            self.table.resizeColumnsToContents()
+        except Exception:
+            self._row_items = []
+            self.table.setRowCount(0)
+            raise
+        finally:
+            blocker.unblock()
+
+    def _on_selection_item_changed(self, item):
+        """Keep ReviewItem.selected authoritative for checkbox changes only."""
+        if item is None or item.column() != 0:
+            return
+        row = item.row()
+        if row < 0 or row >= len(self._row_items) or row >= self.table.rowCount():
+            return
+        if self.table.item(row, 0) is not item:
+            return
+        it = self._row_items[row]
+        checked = item.checkState() == Qt.Checked
+        if checked and it.is_duplicate and self.exclude_dups.isChecked():
+            checked = False
+            blocker = QSignalBlocker(self.table)
+            try:
+                item.setCheckState(Qt.Unchecked)
+            finally:
+                blocker.unblock()
+        it.selected = checked
 
     def toggle_duplicates(self, exclude: bool):
-        self._sync_checks()
         if exclude:
             for it in self.items:
                 if it.is_duplicate:
@@ -515,13 +546,10 @@ class ReviewTab(QWidget):
         self.refresh_table()
 
     def set_all_shown(self, value: bool):
-        for it in getattr(self, "_row_items", []):
-            it.selected = value and not (it.is_duplicate and self.exclude_dups.isChecked())
+        exclude = self.exclude_dups.isChecked()
+        for it in self._row_items:
+            it.selected = value and not (it.is_duplicate and exclude)
         self.refresh_table()
-
-    def _sync_checks(self):
-        for r, it in enumerate(getattr(self, "_row_items", [])):
-            it.selected = self.table.item(r, 0).checkState() == Qt.Checked
 
     def open_pdf(self):
         rows = self.table.selectionModel().selectedRows() or self.table.selectionModel().selectedIndexes()
@@ -614,7 +642,6 @@ class ReviewTab(QWidget):
             self.refresh_table()
 
     def merge(self):
-        self._sync_checks()
         tracker = Path(self.tracker_edit.text()) if self.tracker_edit.text() else None
         if tracker is None or not tracker.exists():
             self.result.append(tr("Choose an output file first."))
