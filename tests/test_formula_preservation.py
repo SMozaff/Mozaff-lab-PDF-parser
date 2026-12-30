@@ -163,6 +163,46 @@ def _insert_row_xml(tracker, sheet, add_body):
     book.save()
 
 
+def _insert_row_ordered(tracker, sheet, add_body):
+    """add_body(prefix) -> row XML inserted in numeric row order."""
+    book = Book(tracker)
+    part = book.sheet_part(sheet)
+    xml = book.text(part)
+    prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+    row_xml = add_body(prefix)
+    rnum = int(re.search(r'\br="(\d+)"', row_xml).group(1))
+    insert_at = xml.index(f"</{prefix}sheetData>")
+    pattern = re.compile(
+        rf'<{prefix}row\b[^>]*?\br="(\d+)"[^>]*?(?:/>|>.*?</{prefix}row>)',
+        re.S)
+    for m in pattern.finditer(xml):
+        if int(m.group(1)) > rnum:
+            insert_at = m.start()
+            break
+    xml = xml[:insert_at] + row_xml + xml[insert_at:]
+    book.put(part, xml)
+    book.save()
+
+
+def _move_row(tracker, sheet, old, new):
+    book = Book(tracker)
+    part = book.sheet_part(sheet)
+    xml = book.text(part)
+    prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+    pattern = re.compile(
+        rf'<{prefix}row\b[^>]*?\br="{old}"[^>]*?(?:/>|>.*?</{prefix}row>)',
+        re.S)
+    m = pattern.search(xml)
+    assert m, f"missing row {old} in {sheet}"
+    row_xml = re.sub(rf'\br="{old}"', f'r="{new}"', m.group(0), count=1)
+    row_xml = re.sub(
+        rf'(<{prefix}c\b[^>]*?\br="[A-Z]+){old}(")',
+        rf'\g<1>{new}\2', row_xml)
+    xml = xml.replace(m.group(0), row_xml, 1)
+    book.put(part, xml)
+    book.save()
+
+
 def _rewrite_zip(path, updates=None, additions=None):
     updates = updates or {}
     additions = additions or {}
@@ -400,7 +440,7 @@ def test_excel_style_resave_keeps_formula_on_next_merge(tmp_path):
     assert len(read_rows(out, "Oil samples", 3)[1]) == 1
 
 
-def test_table_calculated_and_totals_formulas_and_metadata_survive_merges(tmp_path):
+def test_table_totals_formula_and_metadata_survive_merges(tmp_path):
     first = _case("1234-0001", serial="OA-000001",
                   archive="Archive/1405-08/OA-000001.pdf")
     second = _case("1234-0002", serial="OA-000002",
@@ -408,11 +448,9 @@ def test_table_calculated_and_totals_formulas_and_metadata_survive_merges(tmp_pa
     out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
     _merge_case(out, first, tmp_path)
     _add_column_child(out, "Oil samples", "Service interval (h)",
-                      "calculatedColumnFormula", "250+250",
-                      extra_attrs=' dataDxfId="7"')
-    _add_column_child(out, "Oil samples", "Service interval (h)",
                       "totalsRowFormula",
-                      "SUBTOTAL(109,[Service interval (h)])")
+                      "SUBTOTAL(109,[Service interval (h)])",
+                      extra_attrs=' dataDxfId="7"')
     _add_auto_filter(out, "Oil samples", "A3:BB4")
 
     _merge_case(out, second, tmp_path)
@@ -420,7 +458,6 @@ def test_table_calculated_and_totals_formulas_and_metadata_survive_merges(tmp_pa
     text = _table_text(out, "Oil samples")
     assert 'id="11" name="Service interval (h)"' in text
     assert 'dataDxfId="7"' in text
-    assert "<x:calculatedColumnFormula>250+250</x:calculatedColumnFormula>" in text
     assert ("<x:totalsRowFormula>SUBTOTAL(109,[Service interval (h)])"
             "</x:totalsRowFormula>") in text
     assert re.search(r'<x:table\b[^>]*\bref="A3:BB5"', text)
@@ -429,7 +466,6 @@ def test_table_calculated_and_totals_formulas_and_metadata_survive_merges(tmp_pa
 
     _merge_case(out, second, tmp_path)
     text = _table_text(out, "Oil samples")
-    assert "<x:calculatedColumnFormula>250+250</x:calculatedColumnFormula>" in text
     assert "<x:totalsRowFormula>" in text
     assert _table_ref(out, "Oil samples") == "A3:BB5"
 
@@ -643,6 +679,7 @@ def test_generated_sample_report_formulas_still_regenerate(tmp_path):
         '=IF(\'Oil samples\'!A5="","",\'Oil samples\'!A5)')
     assert [r["Lab ID"] for r in read_rows(out, "Machine history", 7)[1]] == [
         "12340001", "12340002"]
+    assert len(read_rows(out, "Machine index", 7)[1]) == 1
 
 
 @pytest.mark.parametrize("sheet,ref", [
@@ -750,7 +787,7 @@ def test_shared_string_committed_tracker_merges_and_preserves_formula(tmp_path):
         "12340001", "12340002"]
 
 
-def test_calc_chain_is_regenerated_and_calc_properties_preserved(tmp_path):
+def test_calc_chain_is_removed_when_formulas_change_and_calc_properties_preserved(tmp_path):
     first = _case("1234-0001", serial="OA-000001",
                   archive="Archive/1405-08/OA-000001.pdf")
     second = _case("1234-0002", serial="OA-000002",
@@ -767,11 +804,14 @@ def test_calc_chain_is_regenerated_and_calc_properties_preserved(tmp_path):
     _merge_case(out, second, tmp_path)
 
     book = Book(out)
-    assert "xl/calcChain.xml" in book.parts
-    chain = book.text("xl/calcChain.xml")
-    assert 'r="K4"' in chain and 'i="2"' in chain
+    assert "xl/calcChain.xml" not in book.parts
+    assert "calcChain" not in book.text("xl/_rels/workbook.xml.rels")
+    assert "calcChain" not in book.text("[Content_Types].xml")
     assert book.text("xl/workbook.xml") == workbook_before
     assert _openpyxl_cell(out, "Oil samples", "K4").value == "=250+250"
+    assert _openpyxl_cell(out, "Sample report", "B9").value == (
+        '=IF(\'Oil samples\'!A5="","",\'Oil samples\'!A5)')
+    load_workbook(out, read_only=True).close()
 
 
 def test_unsupported_calc_chain_is_refused_without_replacing_workbook(tmp_path):
@@ -807,7 +847,7 @@ def test_user_formula_matching_app_pattern_outside_old_table_is_refused(tmp_path
     _insert_row_xml(
         out, "Sample report",
         lambda p: f'<{p}row r="9"><{p}c r="B9"><{p}f>'
-                  f'IF(\'Oil samples\'!A4="","",\'Oil samples\'!A4)'
+                  f'IF(\'Oil samples\'!A5="","",\'Oil samples\'!A5)'
                   f'</{p}f></{p}c></{p}row>')
     before = out.read_bytes()
 
@@ -899,3 +939,354 @@ def test_calc_chain_entry_with_extra_flags_is_refused_safely(tmp_path):
     assert "calc" in message.lower()
     assert "cannot be preserved safely" in message
     assert out.read_bytes() == before
+
+
+def test_calculated_fe_column_refuses_append_with_imported_scalar(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _set_formula(out, "Oil samples", "O4", "1+1", cached="2")
+    _add_column_child(out, "Oil samples", "Fe (ppm)",
+                      "calculatedColumnFormula", "1+1")
+    before = out.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        _merge_case(out, second, tmp_path)
+
+    message = str(exc.value)
+    assert "Oil samples" in message
+    assert "Fe (ppm)" in message
+    assert "calculated" in message.lower()
+    assert "cannot be preserved safely" in message
+    assert out.read_bytes() == before
+    assert _openpyxl_cell(out, "Oil samples", "O4").value == "=1+1"
+
+
+def test_calculated_service_interval_refuses_blank_appended_row(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _set_formula(out, "Oil samples", "K4", "I4+J4", cached="")
+    _add_column_child(out, "Oil samples", "Service interval (h)",
+                      "calculatedColumnFormula", "I4+J4")
+    before = out.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        _merge_case(out, second, tmp_path)
+
+    message = str(exc.value)
+    assert "Oil samples" in message
+    assert "Service interval (h)" in message
+    assert "calculated" in message.lower()
+    assert "cannot be preserved safely" in message
+    assert out.read_bytes() == before
+
+
+def test_existing_blank_calculated_cell_refuses_pdf_scalar(tmp_path):
+    case = _case()
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, case, tmp_path)
+    _add_column_child(out, "Oil samples", "Fe (ppm)",
+                      "calculatedColumnFormula", "1+1")
+    _clear_cell(out, "Oil samples", "O4")
+    before = out.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        _merge_case(out, case, tmp_path)
+
+    message = str(exc.value)
+    assert "Oil samples" in message
+    assert "Fe (ppm)" in message
+    assert "calculated" in message.lower()
+    assert "cannot be preserved safely" in message
+    assert out.read_bytes() == before
+    assert _openpyxl_cell(out, "Oil samples", "O4").value is None
+
+
+def test_existing_calculated_column_cell_survives_non_calculated_fill(tmp_path):
+    case = _case()
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, case, tmp_path)
+    _set_formula(out, "Oil samples", "O4", "1+1", cached="2")
+    _add_column_child(out, "Oil samples", "Fe (ppm)",
+                      "calculatedColumnFormula", "1+1")
+    _clear_cell(out, "Oil samples", "F4")
+    assert read_rows(out, "Oil samples", 3)[1][0]["Producer"] == ""
+    book = Book(out)
+    xml = book.text(book.sheet_part("Oil samples"))
+    prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+    o4_before = _cell_re(prefix, "O4").search(xml).group(0)
+    assert f'<{prefix}f>1+1</{prefix}f>' in o4_before
+
+    _merge_case(out, case, tmp_path)
+
+    book = Book(out)
+    xml = book.text(book.sheet_part("Oil samples"))
+    o4 = _cell_re(prefix, "O4").search(xml).group(0)
+    assert o4 == o4_before
+    assert read_rows(out, "Oil samples", 3)[1][0]["Producer"]
+    assert ("<x:calculatedColumnFormula>1+1</x:calculatedColumnFormula>"
+            in _table_text(out, "Oil samples"))
+
+
+def test_ordinary_table_without_calculated_columns_still_appends_samples(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+
+    _merge_case(out, second, tmp_path)
+
+    assert [r["Lab ID"] for r in read_rows(out, "Oil samples", 3)[1]] == [
+        "12340001", "12340002"]
+    assert _table_ref(out, "Oil samples") == "A3:BB5"
+
+
+def test_array_formula_anchor_above_derived_header_crossing_region_is_refused(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _insert_row_ordered(
+        out, "Machine history",
+        lambda p: f'<{p}row r="6"><{p}c r="B6">'
+                  f'<{p}f t="array" ref="B6:B8">TRANSPOSE({{1,2,3}})</{p}f>'
+                  f'</{p}c></{p}row>')
+    before = out.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        _merge_case(out, second, tmp_path)
+
+    message = str(exc.value)
+    assert "Machine history" in message
+    assert "B6" in message and "B6:B8" in message
+    assert "cannot be preserved safely" in message
+    assert out.read_bytes() == before
+
+
+def test_shared_formula_range_crossing_derived_header_is_refused(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _insert_row_ordered(
+        out, "Machine history",
+        lambda p: f'<{p}row r="6"><{p}c r="B6">'
+                  f'<{p}f t="shared" ref="B6:B8" si="0">A6+1</{p}f>'
+                  f'</{p}c></{p}row>')
+    before = out.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        _merge_case(out, second, tmp_path)
+
+    message = str(exc.value)
+    assert "Machine history" in message
+    assert "B6" in message and "B6:B8" in message
+    assert "shared" in message.lower()
+    assert "cannot be preserved safely" in message
+    assert out.read_bytes() == before
+
+
+def test_dynamic_array_above_derived_header_is_refused_safely(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _insert_row_ordered(
+        out, "Machine history",
+        lambda p: f'<{p}row r="6"><{p}c r="B6" cm="1">'
+                  f'<{p}f t="array" ref="B6:B8">TRANSPOSE({{1,2,3}})</{p}f>'
+                  f'</{p}c></{p}row>')
+    before = out.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        _merge_case(out, second, tmp_path)
+
+    message = str(exc.value)
+    assert "Machine history" in message
+    assert "B6" in message
+    assert ("dynamic" in message.lower() or "spill" in message.lower())
+    assert "cannot be preserved safely" in message
+    assert out.read_bytes() == before
+
+
+def test_modified_sample_report_formula_reference_is_refused(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _set_formula(
+        out, "Sample report", "B8",
+        'IF(\'Oil samples\'!A99="","",\'Oil samples\'!A99)',
+        cached="PDF-12340001", t="str")
+    before = out.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        _merge_case(out, second, tmp_path)
+
+    message = str(exc.value)
+    assert "Sample report" in message and "B8" in message
+    assert "cannot be preserved safely" in message
+    assert out.read_bytes() == before
+
+
+def test_existing_oil_row_gap_keeps_generated_report_formulas_owned(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    third = _case("1234-0003", serial="OA-000003",
+                  archive="Archive/1405-08/OA-000003.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _merge_case(out, second, tmp_path)
+    _move_row(out, "Oil samples", 5, 6)
+    _edit_table(out, "Oil samples", lambda t: t.replace("A3:BB5", "A3:BB6"))
+    # The derived report follows the moved source row: every generated row-9
+    # formula now points at Oil samples row 6 (a source-row gap).
+    book = Book(out)
+    part = book.sheet_part("Sample report")
+    report_xml = book.text(part)
+    report_xml = re.sub(r"('Oil samples'![A-Z]+)5\b", r"\g<1>6", report_xml)
+    book.put(part, report_xml)
+    book.save()
+
+    _merge_case(out, third, tmp_path)
+
+    oil = read_rows(out, "Oil samples", 3)[1]
+    assert [r["Lab ID"] for r in oil] == ["12340001", "12340002", "12340003"]
+    book = Book(out)
+    xml = book.text(book.sheet_part("Oil samples"))
+    prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+    assert _cell_re(prefix, "L4").search(xml)
+    assert _cell_re(prefix, "L6").search(xml)
+    assert _cell_re(prefix, "L7").search(xml)
+    assert _openpyxl_cell(out, "Sample report", "B8").value == (
+        '=IF(\'Oil samples\'!A4="","",\'Oil samples\'!A4)')
+    assert _openpyxl_cell(out, "Sample report", "B9").value == (
+        '=IF(\'Oil samples\'!A6="","",\'Oil samples\'!A6)')
+    assert _openpyxl_cell(out, "Sample report", "B10").value == (
+        '=IF(\'Oil samples\'!A7="","",\'Oil samples\'!A7)')
+    assert _table_ref(out, "Oil samples") == "A3:BB7"
+    assert [r["Lab ID"] for r in read_rows(out, "Machine history", 7)[1]] == [
+        "12340001", "12340002", "12340003"]
+
+
+def test_unchanged_workbook_preserves_existing_calc_chain_order(tmp_path):
+    from openpyxl import Workbook
+    out = tmp_path / "order.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = "=B1+1"
+    ws["B1"] = "=1+1"
+    wb.save(out)
+    wb.close()
+    chain = ('<x:calcChain xmlns:x="http://schemas.openxmlformats.org/'
+             'spreadsheetml/2006/main"><x:c r="B1" i="1" />'
+             '<x:c r="A1" i="1" /></x:calcChain>')
+    _inject_calc_chain(out, chain)
+
+    book = Book(out)
+    book.save()
+
+    book = Book(out)
+    assert book.text("xl/calcChain.xml") == chain
+    assert book.text("xl/calcChain.xml").index('r="B1"') < (
+        book.text("xl/calcChain.xml").index('r="A1"'))
+    wb = load_workbook(out, data_only=False)
+    try:
+        assert wb.active["A1"].value == "=B1+1"
+        assert wb.active["B1"].value == "=1+1"
+    finally:
+        wb.close()
+
+
+def test_formula_change_removes_calc_chain_without_dangling_refs(tmp_path):
+    from openpyxl import Workbook
+    out = tmp_path / "changed.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = "=B1+1"
+    ws["B1"] = "=1+1"
+    wb.save(out)
+    wb.close()
+    _inject_calc_chain(
+        out,
+        '<x:calcChain xmlns:x="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main"><x:c r="B1" i="1" />'
+        '<x:c r="A1" i="1" /></x:calcChain>')
+    book = Book(out)
+    part = book.sheet_part("Sheet")
+    xml = book.text(part)
+    prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+    assert f"<{prefix}f>B1+1</{prefix}f>" in xml
+    xml = xml.replace(f"<{prefix}f>B1+1</{prefix}f>",
+                      f"<{prefix}f>B1+2</{prefix}f>", 1)
+    xml = xml.replace(
+        f"</{prefix}row>",
+        f'<{prefix}c r="C1"><{prefix}f>1+2</{prefix}f></{prefix}c>'
+        f"</{prefix}row>", 1)
+    book.put(part, xml)
+    book.save()
+
+    book = Book(out)
+    assert "xl/calcChain.xml" not in book.parts
+    assert "calcChain" not in book.text("xl/_rels/workbook.xml.rels")
+    assert "calcChain" not in book.text("[Content_Types].xml")
+    with zipfile.ZipFile(out) as zf:
+        assert not any("calcChain" in name for name in zf.namelist())
+    wb = load_workbook(out, data_only=False)
+    try:
+        assert wb.active["A1"].value == "=B1+2"
+        assert wb.active["B1"].value == "=1+1"
+        assert wb.active["C1"].value == "=1+2"
+    finally:
+        wb.close()
+
+
+def test_manual_calc_properties_are_preserved_when_chain_is_removed(tmp_path):
+    first = _case("1234-0001", serial="OA-000001",
+                  archive="Archive/1405-08/OA-000001.pdf")
+    second = _case("1234-0002", serial="OA-000002",
+                   archive="Archive/1405-08/OA-000002.pdf")
+    out = derive_blank_template(TRACKER, tmp_path / "out.xlsx")
+    _merge_case(out, first, tmp_path)
+    _set_formula(out, "Oil samples", "K4", "250+250", cached="500")
+    book = Book(out)
+    workbook_xml = book.text("xl/workbook.xml")
+    workbook_xml = workbook_xml.replace(
+        '<x:calcPr fullCalcOnLoad="1" />',
+        '<x:calcPr calcMode="manual" fullCalcOnLoad="0" />', 1)
+    assert 'calcMode="manual"' in workbook_xml
+    book.put("xl/workbook.xml", workbook_xml)
+    book.save()
+    workbook_before = Book(out).text("xl/workbook.xml")
+    _inject_calc_chain(
+        out,
+        '<x:calcChain xmlns:x="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main"><x:c r="K4" i="2" /></x:calcChain>')
+
+    _merge_case(out, second, tmp_path)
+
+    book = Book(out)
+    assert "xl/calcChain.xml" not in book.parts
+    assert book.text("xl/workbook.xml") == workbook_before
+    assert 'calcMode="manual"' in book.text("xl/workbook.xml")
+    assert _openpyxl_cell(out, "Oil samples", "K4").value == "=250+250"
+    load_workbook(out, read_only=True).close()

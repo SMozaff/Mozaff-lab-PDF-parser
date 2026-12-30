@@ -162,6 +162,41 @@ def _parse_cells(inner, prefix, shared):
     return cells
 
 
+def _formula_state_from_xml(xml):
+    """Tuple of (cell ref, raw <f> element) for cells with their own formula."""
+    if not xml:
+        return ()
+    pm = re.search(r"<((?:\w+:)?)worksheet\b", xml)
+    if not pm:
+        return ()
+    prefix = pm.group(1)
+    out = []
+    for rm in re.finditer(
+            rf'<{prefix}row\b([^>]*?)(?:/>|>(.*?)</{prefix}row>)', xml, re.S):
+        row_attrs = _attrs(rm.group(1))
+        if "r" not in row_attrs:
+            continue
+        rnum = int(row_attrs["r"])
+        inner = rm.group(2) or ""
+        next_col = 1
+        for cm in re.finditer(
+                rf'<{prefix}c\b([^>]*?)(?:/>|>(.*?)</{prefix}c>)', inner, re.S):
+            cattrs = _attrs(cm.group(1))
+            ref = cattrs.get("r")
+            if ref:
+                col = column_index_from_string(re.match(r"[A-Z]+", ref).group(0))
+            else:
+                col = next_col
+                ref = f"{get_column_letter(col)}{rnum}"
+            next_col = col + 1
+            content = cm.group(2) or ""
+            fm = re.search(
+                rf'<{prefix}f\b[^>]*?(?:/>|>.*?</{prefix}f>)', content, re.S)
+            if fm:
+                out.append((ref, fm.group(0)))
+    return tuple(out)
+
+
 class Book:
     def __init__(self, path):
         self.path = Path(path)
@@ -170,6 +205,8 @@ class Book:
             self.parts = {i.filename: zf.read(i.filename) for i in self.infos}
         self.changed = set()
         self.protected_ranges = {}
+        self._initial_parts = dict(self.parts)
+        self._initial_worksheets = self._worksheets()
 
     def text(self, part):
         return self.parts[part].decode("utf-8-sig")
@@ -359,6 +396,40 @@ class Book:
                     ref = attrs.get("r") or f"{get_column_letter(col)}{rnum}"
                     out.append((rnum, col, ref, value))
         return out
+
+    def formula_structures(self, name):
+        """Validated formula cells and multi-cell controlled ranges in `name`.
+
+        Uses the same formula-structure validation as table merges: unsupported
+        array/shared/dataTable/dynamic structures raise ValueError with sheet,
+        cell/range details, and the standard refusal wording. Returns
+        (formulas, protections), where formulas are
+        (row, col, cell_attrs, ExistingFormula) and protections are the range
+        records from `_analyze_formula_structures`.
+        """
+        xml = self.text(self.sheet_part(name))
+        prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+        shared = self._shared_strings()
+        row_cells = {}
+        for m in re.finditer(
+                rf'<{prefix}row\b([^>]*?)(?:/>|>(.*?)</{prefix}row>)', xml, re.S):
+            row_attrs = _attrs(m.group(1))
+            if "r" not in row_attrs:
+                continue
+            rnum = int(row_attrs["r"])
+            cells = {}
+            for col, attrs, craw, value in _parse_cells(
+                    m.group(2) or "", prefix, shared):
+                cells[col] = (attrs, craw, value)
+            row_cells[rnum] = cells
+        protections = self._analyze_formula_structures(row_cells, prefix, name)
+        formulas = []
+        for rnum in sorted(row_cells):
+            for col in sorted(row_cells[rnum]):
+                attrs, _craw, value = row_cells[rnum][col]
+                if isinstance(value, ExistingFormula):
+                    formulas.append((rnum, col, attrs, value))
+        return formulas, protections
 
     def read_table(self, name, header_row, *, identifier_headers=()):
         """Read a sheet table with raw row/cell XML metadata.
@@ -563,7 +634,7 @@ class Book:
             raise ValueError(
                 f"{self.path.name}: table for sheet {name!r} has unsupported "
                 "tableColumns content and cannot be preserved safely")
-        cols = [(_attrs(c.group(1)), c.group(0))
+        cols = [(_attrs(c.group(1)), c.group(0), c.group(2) or "")
                 for c in re.finditer(
                     rf'<{tp}tableColumn\b([^>]*?)(?:/>|>(.*?)</{tp}tableColumn>)',
                     inner, re.S)]
@@ -582,20 +653,24 @@ class Book:
             raise ValueError(
                 f"{self.path.name}: table for sheet {name!r} has {len(cols)} columns "
                 f"but {len(headers)} headers were expected and cannot be preserved safely")
-        for i, (cattrs, _craw) in enumerate(cols, 1):
+        calculated_columns = []
+        for i, (cattrs, _craw, cinner) in enumerate(cols, 1):
             cname = cattrs.get("name")
             if cname != headers[i - 1]:
                 raise ValueError(
                     f"{self.path.name}: table column {i} name {cname!r} in sheet {name!r} "
                     f"does not match expected header {headers[i - 1]!r} and cannot be "
                     "preserved safely")
+            if re.search(r'<(?:\w+:)?calculatedColumnFormula\b', cinner):
+                calculated_columns.append((headers[i - 1], cname))
         for af in re.finditer(rf'<{tp}autoFilter\b[^>]*>', text):
             if not re.search(r'\bref="[^"]*"', af.group(0)):
                 raise ValueError(
                     f"{self.path.name}: table autoFilter for sheet {name!r} has no ref "
                     "range and cannot be preserved safely")
         return {"part": part, "table": table, "text": text, "prefix": tp,
-                "old_ref": old_ref, "attrs": table_attrs}
+                "old_ref": old_ref, "attrs": table_attrs,
+                "calculated_columns": calculated_columns}
 
     def set_table(self, name, header_row, headers, rows, *, first_col=1, styles=None, cf=(),
                   preserved=None):
@@ -638,6 +713,30 @@ class Book:
                         f"{self.path.name}: appending row {row_number} to sheet {name!r} "
                         f"would overlap {kind} formula range {range_ref} (anchor {anchor}) "
                         "and cannot be preserved safely")
+
+        calculated = table_info.get("calculated_columns") or []
+        if calculated:
+            calc_names = {h for h, _cname in calculated}
+            appended = [row_number for pres, row_number in planned if pres is None]
+            if appended:
+                names = ", ".join(repr(h) for h, _cname in calculated)
+                raise ValueError(
+                    f"{self.path.name}: calculated table column(s) {names} in sheet "
+                    f"{name!r} cannot receive appended rows or PDF scalar values and "
+                    "cannot be preserved safely by the merge writer (the "
+                    "calculatedColumnFormula cannot be propagated)")
+            for pres, row_number in planned:
+                if pres is None:
+                    continue
+                overlap = sorted(set(pres.updated) & calc_names)
+                if overlap:
+                    col_index = headers.index(overlap[0]) + first_col
+                    ref = f"{get_column_letter(col_index)}{row_number}"
+                    raise ValueError(
+                        f"{self.path.name}: merge would write cell {ref} in calculated "
+                        f"table column {overlap[0]!r} of sheet {name!r} and cannot be "
+                        "preserved safely by the merge writer (the "
+                        "calculatedColumnFormula would be overwritten)")
 
         def cell(ref, value, style):
             s = f' s="{style}"' if style is not None else ""
@@ -767,6 +866,17 @@ class Book:
         return None
 
     def _sync_calc_chain(self):
+        """Preserve a valid chain for unchanged formulas, otherwise remove it.
+
+        The merge writer does not evaluate formulas or dependencies, so it never
+        manufactures a calculation order. If the workbook's formulas and sheet
+        mapping are unchanged since it was read and every chain entry still
+        points at a formula cell, the existing chain is kept byte-exact. If the
+        formula set changed (or the chain is stale), the optional calcChain part
+        is removed together with its relationship and content-type entries so
+        the spreadsheet application can rebuild it. Structurally unsupported
+        chains are refused before any save.
+        """
         part = self._calc_chain_part()
         if part is None:
             return
@@ -778,10 +888,9 @@ class Book:
                 f"{self.path.name}: unsupported calculation chain in {part!r} cannot be "
                 "preserved safely by the merge writer")
         cp = m.group(1)
-        attrs_text = m.group(2)
         inner = m.group(3) or ""
-        worksheets = self._worksheets()
-        sheet_ids = {str(sid): part_name for _name, sid, part_name in worksheets if sid}
+        current_worksheets = self._worksheets()
+        sheet_ids = {str(sid): part_name for _name, sid, part_name in current_worksheets if sid}
         old_entries = []
         last_i = None
         stripped = inner
@@ -809,35 +918,35 @@ class Book:
             raise ValueError(
                 f"{self.path.name}: unsupported calculation chain content in {part!r} "
                 "cannot be preserved safely by the merge writer")
-        generated = []
-        for _name, sid, sheet_part in worksheets:
+
+        current_formulas = {}
+        for _name, sid, sheet_part in current_worksheets:
             if not sid or sheet_part not in self.parts:
                 continue
-            sheet_xml = self.text(sheet_part)
-            pm = re.search(r"<((?:\w+:)?)worksheet\b", sheet_xml)
-            if not pm:
-                continue
-            sp = pm.group(1)
-            for cm in re.finditer(rf'<{sp}c\b([^>]*?)(?:/>|>(.*?)</{sp}c>)',
-                                  sheet_xml, re.S):
-                content = cm.group(2) or ""
-                if not re.search(rf"<{sp}f\b", content):
-                    continue
-                a = _attrs(cm.group(1))
-                ref = a.get("r")
-                if ref:
-                    generated.append((ref.upper(), str(sid)))
-        if old_entries == generated:
+            current_formulas[str(sid)] = {
+                ref.upper() for ref, _fxml in
+                _formula_state_from_xml(self.text(sheet_part))}
+        formulas_changed = current_worksheets != self._initial_worksheets
+        worksheet_parts = (
+            {part for _n, _sid, part in current_worksheets}
+            | {part for _n, _sid, part in self._initial_worksheets})
+        for sheet_part in worksheet_parts:
+            initial = self._initial_parts.get(sheet_part)
+            current = self.parts.get(sheet_part)
+            initial_state = _formula_state_from_xml(
+                initial.decode("utf-8-sig") if initial is not None else "")
+            current_state = _formula_state_from_xml(
+                current.decode("utf-8-sig") if current is not None else "")
+            if initial_state != current_state:
+                formulas_changed = True
+                break
+        chain_stale = any(
+            ref not in current_formulas.get(sid, set())
+            for ref, sid in old_entries)
+        no_formulas = not any(current_formulas.values())
+        if not formulas_changed and not chain_stale and not no_formulas:
             return
-        if not generated:
-            self._remove_calc_chain(part)
-            return
-        entries_xml = "".join(
-            f'<{cp}c r="{escape(ref)}" i="{escape(sid)}" />'
-            for ref, sid in generated)
-        new_text = (text[:m.start()] + f'<{cp}calcChain{attrs_text}>{entries_xml}'
-                    f'</{cp}calcChain>' + text[m.end():])
-        self.put(part, new_text)
+        self._remove_calc_chain(part)
 
     def _remove_calc_chain(self, part):
         self.parts.pop(part, None)

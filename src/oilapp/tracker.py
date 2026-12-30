@@ -122,6 +122,14 @@ def _number(value):
 
 
 def _write(book: Book, oil_rows, log_rows):
+    old_oil_row_numbers = [
+        row.row_number for row in oil_rows if hasattr(row, "row_number")]
+    if not oil_rows:
+        try:
+            _, existing_rows = book.read_table("Oil samples", OIL_HEADER_ROW)
+        except ValueError:
+            existing_rows = []
+        old_oil_row_numbers = [row.row_number for row in existing_rows]
     for r in oil_rows:
         for h in list(r):
             if h in _NUMERIC:
@@ -139,7 +147,7 @@ def _write(book: Book, oil_rows, log_rows):
         book.set_table(name, header_row, headers,
                        [[r.get(h, "") for h in headers] for r in rows], styles=styles, cf=cf,
                        preserved=preserved if any(preserved) else None)
-    rebuild(book, oil_rows)
+    rebuild(book, oil_rows, old_oil_row_numbers=old_oil_row_numbers)
 
 
 def derive_blank_template(source_tracker: Path, dest: Path) -> Path:
