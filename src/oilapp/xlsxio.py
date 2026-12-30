@@ -27,13 +27,23 @@ class ExistingFormula:
     It is always occupied for merge purposes, independent of whether it has a
     cached result. `cached` is for comparison/display only; writing reuses
     `raw_xml` untouched, preserving the expression, cached value, type and
-    formula attributes.
+    formula attributes. A formula-controlled cell that has no own <f> element
+    (for example a non-anchor cell inside an array/shared formula range) is
+    represented the same way, with `raw_xml` either the original cell XML or
+    None when the cell is absent from the sheet XML.
     """
 
-    def __init__(self, raw_xml, cached=None, expression=""):
+    def __init__(self, raw_xml, cached=None, expression="", *, formula_type=None,
+                 formula_ref=None, formula_attrs=None, cell_attrs=None,
+                 source_range=None):
         self.raw_xml = raw_xml
         self.cached = cached
         self.expression = expression
+        self.formula_type = formula_type
+        self.formula_ref = formula_ref
+        self.formula_attrs = formula_attrs or {}
+        self.cell_attrs = cell_attrs or {}
+        self.source_range = source_range
 
     def __bool__(self):
         return True
@@ -42,7 +52,8 @@ class ExistingFormula:
         return "" if self.cached is None else str(self.cached)
 
     def __repr__(self):
-        return f"ExistingFormula({self.expression!r}, cached={self.cached!r})"
+        return (f"ExistingFormula({self.expression!r}, cached={self.cached!r}, "
+                f"type={self.formula_type!r})")
 
 
 class SheetRow(dict):
@@ -58,6 +69,42 @@ class SheetRow(dict):
 
 def _attrs(tag):
     return {k: unescape(v) for k, v in re.findall(r'([\w:]+)="([^"]*)"', tag)}
+
+
+def _formula_element(content, prefix):
+    """(attributes, expression) for the first <f> element in a cell, or None."""
+    m = re.search(rf'<{prefix}f\b([^>]*?)(?:/>|>(.*?)</{prefix}f>)', content, re.S)
+    if not m:
+        return None
+    attrs = _attrs(m.group(1))
+    expression = unescape(m.group(2)) if m.group(2) is not None else ""
+    return attrs, expression
+
+
+_CELL_REF_RE = re.compile(r"^\$?([A-Z]{1,3})\$?([1-9]\d*)$")
+
+
+def _parse_range_ref(ref):
+    """Parse a local A1 or A1:B2 reference into (c1, r1, c2, r2), or None."""
+    if not isinstance(ref, str):
+        return None
+    parts = ref.strip().split(":")
+    if len(parts) not in (1, 2):
+        return None
+    m1 = _CELL_REF_RE.match(parts[0])
+    if not m1:
+        return None
+    c1 = column_index_from_string(m1.group(1))
+    r1 = int(m1.group(2))
+    if len(parts) == 1:
+        c2, r2 = c1, r1
+    else:
+        m2 = _CELL_REF_RE.match(parts[1])
+        if not m2:
+            return None
+        c2 = column_index_from_string(m2.group(1))
+        r2 = int(m2.group(2))
+    return min(c1, c2), min(r1, r2), max(c1, c2), max(r1, r2)
 
 
 def _cell_display(attrs, inner, shared):
@@ -99,12 +146,16 @@ def _parse_cells(inner, prefix, shared):
         next_col = col + 1
         raw = m.group(0)
         content = m.group(2) or ""
-        if re.search(rf"<{prefix}f\b", content):
-            fm = re.search(rf"<{prefix}f\b[^>]*>(.*?)</{prefix}f>", content, re.S)
-            expression = unescape(fm.group(1)) if fm else ""
+        formula = _formula_element(content, prefix)
+        if formula is not None:
+            f_attrs, expression = formula
             has_cache = bool(re.search(rf"<{prefix}v\b", content))
             cached = _cell_display(attrs, content, shared) if has_cache else None
-            value = ExistingFormula(raw, cached=cached, expression=expression)
+            value = ExistingFormula(
+                raw, cached=cached, expression=expression,
+                formula_type=f_attrs.get("t") or "normal",
+                formula_ref=f_attrs.get("ref"), formula_attrs=f_attrs,
+                cell_attrs=attrs)
         else:
             value = _cell_display(attrs, content, shared)
         cells.append((col, attrs, raw, value))
@@ -118,6 +169,7 @@ class Book:
             self.infos = zf.infolist()
             self.parts = {i.filename: zf.read(i.filename) for i in self.infos}
         self.changed = set()
+        self.protected_ranges = {}
 
     def text(self, part):
         return self.parts[part].decode("utf-8-sig")
@@ -138,12 +190,20 @@ class Book:
                 posixpath.normpath(posixpath.join(posixpath.dirname(part), target))
         return out
 
-    def sheet_part(self, name):
+    def _worksheets(self):
         rels = self._rels("xl/workbook.xml")
+        out = []
         for tag in re.findall(r"<(?:\w+:)?sheet\b[^>]*>", self.text("xl/workbook.xml")):
             a = _attrs(tag)
-            if a.get("name") == name:
-                return rels[a["r:id"]]
+            if "r:id" not in a or a["r:id"] not in rels:
+                continue
+            out.append((a.get("name", ""), a.get("sheetId"), rels[a["r:id"]]))
+        return out
+
+    def sheet_part(self, name):
+        for sheet_name, _sid, part in self._worksheets():
+            if sheet_name == name:
+                return part
         raise ValueError(f"{self.path.name}: sheet {name!r} is missing")
 
     def table_part(self, name):
@@ -151,6 +211,14 @@ class Book:
             if "/tables/" in target:
                 return target
         raise ValueError(f"{self.path.name}: sheet {name!r} has no table")
+
+    def table_range(self, name):
+        text = self.text(self.table_part(name))
+        m = re.search(r'<((?:\w+:)?)table\b([^>]*)>', text)
+        if not m:
+            return None
+        ref = _attrs(m.group(2)).get("ref")
+        return _parse_range_ref(ref) if ref else None
 
     def _shared_strings(self):
         shared = []
@@ -160,12 +228,146 @@ class Book:
                 shared.append(unescape("".join(re.findall(r"<(?:\w+:)?t\b[^>]*>([^<]*)<", si))))
         return shared
 
-    def read_table(self, name, header_row):
+    def _analyze_formula_structures(self, row_cells, prefix, name):
+        """Validate formula types/ranges and return protected range records."""
+        file_label = self.path.name
+
+        def fail(message):
+            raise ValueError(f"{file_label}: {message} cannot be preserved safely "
+                             "by the merge writer")
+
+        formulas = []
+        for rnum in sorted(row_cells):
+            for col in sorted(row_cells[rnum]):
+                attrs, craw, value = row_cells[rnum][col]
+                if isinstance(value, ExistingFormula) and value.formula_type is not None:
+                    formulas.append((rnum, col, attrs, craw, value))
+        by_cell = {(r, c): (attrs, value) for r, c, attrs, _raw, value in formulas}
+        shared_masters = {}
+        shared_children = []
+        protections = []
+
+        for rnum, col, attrs, _craw, value in formulas:
+            ref = attrs.get("r") or f"{get_column_letter(col)}{rnum}"
+            ftype = value.formula_type
+            f_attrs = value.formula_attrs or {}
+            cm = attrs.get("cm")
+            if ftype in (None, "normal"):
+                if cm:
+                    fail(f"unsupported cell metadata/dynamic-array attribute cm on formula "
+                         f"in sheet {name!r} cell {ref}")
+                if f_attrs.get("ref"):
+                    fail(f"unsupported formula range on normal formula in sheet {name!r} "
+                         f"cell {ref} (ref={f_attrs.get('ref')!r})")
+            elif ftype == "array":
+                range_ref = f_attrs.get("ref") or ref
+                box = _parse_range_ref(range_ref)
+                if box is None:
+                    fail(f"unsupported array formula range {range_ref!r} in sheet {name!r} "
+                         f"cell {ref}")
+                if (rnum, col) != (box[1], box[0]):
+                    fail(f"array formula anchor in sheet {name!r} cell {ref} does not "
+                         f"match top-left of range {range_ref}")
+                if (cm or f_attrs.get("cm") or f_attrs.get("aca")
+                        or f_attrs.get("ca")):
+                    fail(f"unsupported dynamic-array/spill array formula in sheet "
+                         f"{name!r} cell {ref} (range {range_ref})")
+                single = box[0] == box[2] and box[1] == box[3]
+                if not single:
+                    protections.append({
+                        "box": box, "kind": "array", "anchor_cell": (rnum, col),
+                        "anchor_ref": ref, "range_ref": range_ref, "si": None,
+                    })
+            elif ftype == "shared":
+                si = f_attrs.get("si")
+                if si is None:
+                    fail(f"unsupported shared formula without si in sheet {name!r} "
+                         f"cell {ref}")
+                if cm:
+                    fail(f"unsupported cell metadata/dynamic-array attribute cm on shared "
+                         f"formula in sheet {name!r} cell {ref}")
+                if f_attrs.get("ref"):
+                    range_ref = f_attrs["ref"]
+                    box = _parse_range_ref(range_ref)
+                    if box is None:
+                        fail(f"unsupported shared formula range {range_ref!r} in sheet "
+                             f"{name!r} cell {ref}")
+                    if (rnum, col) != (box[1], box[0]):
+                        fail(f"shared formula anchor in sheet {name!r} cell {ref} does not "
+                             f"match top-left of range {range_ref}")
+                    if str(si) in shared_masters:
+                        fail(f"duplicate shared formula master si={si!r} in sheet {name!r} "
+                             f"cell {ref}")
+                    shared_masters[str(si)] = (rnum, col, box, ref, range_ref)
+                    protections.append({
+                        "box": box, "kind": "shared", "anchor_cell": (rnum, col),
+                        "anchor_ref": ref, "range_ref": range_ref, "si": str(si),
+                    })
+                else:
+                    shared_children.append((str(si), rnum, col, ref))
+            elif ftype == "dataTable":
+                range_ref = f_attrs.get("ref") or ref
+                fail(f"unsupported dataTable formula in sheet {name!r} cell {ref} "
+                     f"(range {range_ref})")
+            else:
+                fail(f"unsupported formula type {ftype!r} in sheet {name!r} cell {ref}")
+
+        for si, rnum, col, ref in shared_children:
+            master = shared_masters.get(si)
+            if master is None:
+                fail(f"unsupported shared formula in sheet {name!r} cell {ref} "
+                     f"(si={si!r}) has no master definition")
+            box = master[2]
+            if not (box[0] <= col <= box[2] and box[1] <= rnum <= box[3]):
+                fail(f"shared formula in sheet {name!r} cell {ref} (si={si!r}) lies "
+                     f"outside master range {master[4]}")
+
+        for prot in protections:
+            box = prot["box"]
+            for (r, c), (attrs, value) in by_cell.items():
+                if not (box[0] <= c <= box[2] and box[1] <= r <= box[3]):
+                    continue
+                if (r, c) == prot["anchor_cell"]:
+                    continue
+                cell_ref = attrs.get("r") or f"{get_column_letter(c)}{r}"
+                if prot["kind"] == "array":
+                    fail(f"conflicting formula in sheet {name!r} cell {cell_ref} inside "
+                         f"array formula range {prot['range_ref']} anchored at "
+                         f"{prot['anchor_ref']}")
+                if not (value.formula_type == "shared"
+                        and str((value.formula_attrs or {}).get("si")) == prot["si"]
+                        and not (value.formula_attrs or {}).get("ref")):
+                    fail(f"conflicting formula in sheet {name!r} cell {cell_ref} inside "
+                         f"shared formula range {prot['range_ref']} anchored at "
+                         f"{prot['anchor_ref']}")
+        return protections
+
+    def formula_cells(self, name):
+        """All cells with their own <f> element as (row, col, ref, ExistingFormula)."""
+        xml = self.text(self.sheet_part(name))
+        prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
+        shared = self._shared_strings()
+        out = []
+        for m in re.finditer(rf'<{prefix}row\b([^>]*?)(?:/>|>(.*?)</{prefix}row>)', xml, re.S):
+            row_attrs = _attrs(m.group(1))
+            if "r" not in row_attrs:
+                continue
+            rnum = int(row_attrs["r"])
+            inner = m.group(2) or ""
+            for col, attrs, _raw, value in _parse_cells(inner, prefix, shared):
+                if isinstance(value, ExistingFormula):
+                    ref = attrs.get("r") or f"{get_column_letter(col)}{rnum}"
+                    out.append((rnum, col, ref, value))
+        return out
+
+    def read_table(self, name, header_row, *, identifier_headers=()):
         """Read a sheet table with raw row/cell XML metadata.
 
         Values are display/cached values (formula cells become ExistingFormula
         placeholders carrying their cached result); raw XML lets set_table keep
-        untouched cells byte-exact while replacing only updated cells.
+        untouched cells byte-exact while replacing only updated cells. Formula
+        cells controlled by array/shared ranges are represented as occupied too,
+        even when they have no own <f> or cached value.
         """
         xml = self.text(self.sheet_part(name))
         prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
@@ -177,42 +379,116 @@ class Book:
                 continue
             parsed_rows.append((int(a["r"]), m.group(0), m.group(2) or ""))
 
-        header_cols = None
+        row_cells = {}
         for rnum, _raw, inner in parsed_rows:
-            if rnum != header_row:
-                continue
-            header_cells = _parse_cells(inner, prefix, shared)
-            if any(isinstance(value, ExistingFormula) for _c, _a, _r, value in header_cells):
+            cells = {}
+            for col, attrs, craw, value in _parse_cells(inner, prefix, shared):
+                cells[col] = (attrs, craw, value)
+            row_cells[rnum] = cells
+
+        self.protected_ranges[name] = []
+        if header_row not in row_cells:
+            return [], []
+        header_cells = row_cells[header_row]
+        for col, (attrs, _craw, value) in sorted(header_cells.items()):
+            if isinstance(value, ExistingFormula):
+                ref = attrs.get("r") or f"{get_column_letter(col)}{header_row}"
                 raise ValueError(
-                    f"{self.path.name}: formula in header row of sheet {name!r} "
-                    "cannot be preserved safely by the merge writer")
-            header_cols = [(col, str(value)) for col, _a, _r, value in header_cells
-                           if value not in (None, "")]
-            break
-        if header_cols is None:
+                    f"{self.path.name}: formula in header cell {name!r}!{ref} cannot "
+                    "be preserved safely by the merge writer")
+        header_cols = [(col, str(value))
+                       for col, (_attrs_, _craw, value) in sorted(header_cells.items())
+                       if value not in (None, "")]
+        if not header_cols:
             return [], []
         headers = [h for _col, h in header_cols]
+        mapped_cols = {col for col, _h in header_cols}
+
+        protections = self._analyze_formula_structures(row_cells, prefix, name)
+        protected_cells = {}
+        protected_ranges = []
+        for prot in protections:
+            c1, r1, c2, r2 = prot["box"]
+            range_ref = prot["range_ref"]
+            if r2 < header_row:
+                continue
+            if r1 <= header_row:
+                raise ValueError(
+                    f"{self.path.name}: {prot['kind']} formula range {range_ref} in sheet "
+                    f"{name!r} (anchor {prot['anchor_ref']}) crosses the header row and "
+                    "cannot be preserved safely by the merge writer")
+            missing_cols = sorted(set(range(c1, c2 + 1)) - mapped_cols)
+            if missing_cols:
+                raise ValueError(
+                    f"{self.path.name}: {prot['kind']} formula range {range_ref} in sheet "
+                    f"{name!r} (anchor {prot['anchor_ref']}) includes columns outside the "
+                    "table schema and cannot be preserved safely by the merge writer")
+            missing_rows = sorted(set(range(r1, r2 + 1)) - set(row_cells))
+            if missing_rows:
+                raise ValueError(
+                    f"{self.path.name}: {prot['kind']} formula range {range_ref} in sheet "
+                    f"{name!r} (anchor {prot['anchor_ref']}) includes row {missing_rows[0]} "
+                    "that is not present in the sheet and cannot be preserved safely by "
+                    "the merge writer")
+            protected_ranges.append((c1, r1, c2, r2, prot["kind"],
+                                     prot["anchor_ref"], range_ref))
+            for rr in range(r1, r2 + 1):
+                for cc in range(c1, c2 + 1):
+                    protected_cells[(rr, cc)] = (prot["kind"], range_ref)
+        self.protected_ranges[name] = protected_ranges
+
         rows = []
         for rnum, raw, inner in parsed_rows:
             if rnum <= header_row:
                 continue
-            by_col = {col: (attrs, cell_raw, value)
-                      for col, attrs, cell_raw, value in _parse_cells(inner, prefix, shared)}
+            cells = row_cells[rnum]
             values = {}
             raw_cells = {}
             for col, header in header_cols:
-                if col in by_col:
-                    _attrs_, cell_raw, value = by_col[col]
+                if col in cells:
+                    _attrs_, craw, value = cells[col]
+                    raw_cells[header] = craw
+                    if (rnum, col) in protected_cells and not isinstance(value, ExistingFormula):
+                        kind, range_ref = protected_cells[(rnum, col)]
+                        value = ExistingFormula(
+                            craw, cached=(value if value != "" else None), expression="",
+                            source_range=f"{kind} {range_ref}")
                     values[header] = value
-                    raw_cells[header] = cell_raw
+                elif (rnum, col) in protected_cells:
+                    kind, range_ref = protected_cells[(rnum, col)]
+                    values[header] = ExistingFormula(
+                        None, cached=None, expression="",
+                        source_range=f"{kind} {range_ref}")
                 else:
                     values[header] = ""
             if any(v != "" for v in values.values()):
-                rows.append(SheetRow(values, raw_xml=raw, raw_cells=raw_cells, row_number=rnum))
+                rows.append(SheetRow(values, raw_xml=raw, raw_cells=raw_cells,
+                                     row_number=rnum))
             elif re.search(rf"<{prefix}f\b", inner):
+                refs = []
+                for col, (attrs, _craw, value) in sorted(cells.items()):
+                    if isinstance(value, ExistingFormula):
+                        ref = attrs.get("r") or f"{get_column_letter(col)}{rnum}"
+                        kind = value.formula_type or "normal"
+                        range_ref = (value.formula_attrs or {}).get("ref")
+                        detail = f"{ref} ({kind}" + (
+                            f" {range_ref})" if range_ref else ")")
+                        refs.append(detail)
                 raise ValueError(
-                    f"{self.path.name}: formula in row {rnum} of sheet {name!r} is "
-                    "outside the table data and cannot be preserved safely by the merge writer")
+                    f"{self.path.name}: formula in row {rnum} of sheet {name!r} "
+                    f"at {', '.join(refs) or 'unknown cell'} is outside the table data "
+                    "and cannot be preserved safely by the merge writer")
+
+        for row in rows:
+            for header in identifier_headers:
+                value = row.get(header, "")
+                if isinstance(value, ExistingFormula):
+                    col = next(c for c, h in header_cols if h == header)
+                    ref = f"{get_column_letter(col)}{row.row_number}"
+                    raise ValueError(
+                        f"{self.path.name}: formula-backed identifier in sheet {name!r} "
+                        f"cell {ref} ({header!r}) is not supported; sample identity cannot "
+                        "be determined reliably, so the merge cannot be preserved safely")
         return headers, rows
 
     def layout(self, name, header_row):
@@ -241,6 +517,86 @@ class Book:
             for col, (style, value) in cells[header_row].items() if value
         }
 
+    def _prepare_table(self, name, header_row, headers, first_col):
+        part = self.sheet_part(name)
+        table = self.table_part(name)
+        text = self.text(table)
+        m = re.search(r'<((?:\w+:)?)table\b([^>]*)>', text)
+        if not m:
+            raise ValueError(
+                f"{self.path.name}: table definition for sheet {name!r} is missing or "
+                "unsupported and cannot be preserved safely")
+        tp = m.group(1)
+        table_attrs = _attrs(m.group(2))
+        old_ref = table_attrs.get("ref")
+        box = _parse_range_ref(old_ref) if old_ref else None
+        if box is None:
+            raise ValueError(
+                f"{self.path.name}: table for sheet {name!r} has invalid range "
+                f"{old_ref!r} and cannot be preserved safely")
+        if (box[1] != header_row or box[0] != first_col
+                or box[2] != first_col + len(headers) - 1):
+            raise ValueError(
+                f"{self.path.name}: table schema/range {old_ref!r} for sheet {name!r} "
+                "does not match the expected header layout and cannot be preserved safely")
+        header_count = table_attrs.get("headerRowCount", "1")
+        if str(header_count) != "1":
+            raise ValueError(
+                f"{self.path.name}: table for sheet {name!r} has unsupported "
+                f"headerRowCount={header_count!r} and cannot be preserved safely")
+        totals_count = str(table_attrs.get("totalsRowCount", "0"))
+        totals_shown = str(table_attrs.get("totalsRowShown", "0")).lower()
+        if totals_count not in ("0", "") or totals_shown in ("1", "true"):
+            raise ValueError(
+                f"{self.path.name}: table for sheet {name!r} has an active totals row "
+                "whose totalsRowFormula cannot be preserved safely by the merge writer")
+        cm = re.search(rf'<{tp}tableColumns\b([^>]*?)(?:/>|>(.*?)</{tp}tableColumns>)',
+                       text, re.S)
+        if not cm:
+            raise ValueError(
+                f"{self.path.name}: table for sheet {name!r} is missing tableColumns "
+                "metadata and cannot be preserved safely")
+        col_attrs = _attrs(cm.group(1))
+        inner = cm.group(2) or ""
+        if re.sub(rf'<{tp}tableColumn\b[^>]*?(?:/>|>.*?</{tp}tableColumn>)', "",
+                  inner, flags=re.S).strip():
+            raise ValueError(
+                f"{self.path.name}: table for sheet {name!r} has unsupported "
+                "tableColumns content and cannot be preserved safely")
+        cols = [(_attrs(c.group(1)), c.group(0))
+                for c in re.finditer(
+                    rf'<{tp}tableColumn\b([^>]*?)(?:/>|>(.*?)</{tp}tableColumn>)',
+                    inner, re.S)]
+        count_attr = col_attrs.get("count")
+        if count_attr is not None:
+            try:
+                count_ok = int(count_attr) == len(headers)
+            except ValueError:
+                count_ok = False
+            if not count_ok:
+                raise ValueError(
+                    f"{self.path.name}: table for sheet {name!r} has tableColumns "
+                    f"count={count_attr!r} inconsistent with the expected headers and "
+                    "cannot be preserved safely")
+        if len(cols) != len(headers):
+            raise ValueError(
+                f"{self.path.name}: table for sheet {name!r} has {len(cols)} columns "
+                f"but {len(headers)} headers were expected and cannot be preserved safely")
+        for i, (cattrs, _craw) in enumerate(cols, 1):
+            cname = cattrs.get("name")
+            if cname != headers[i - 1]:
+                raise ValueError(
+                    f"{self.path.name}: table column {i} name {cname!r} in sheet {name!r} "
+                    f"does not match expected header {headers[i - 1]!r} and cannot be "
+                    "preserved safely")
+        for af in re.finditer(rf'<{tp}autoFilter\b[^>]*>', text):
+            if not re.search(r'\bref="[^"]*"', af.group(0)):
+                raise ValueError(
+                    f"{self.path.name}: table autoFilter for sheet {name!r} has no ref "
+                    "range and cannot be preserved safely")
+        return {"part": part, "table": table, "text": text, "prefix": tp,
+                "old_ref": old_ref, "attrs": table_attrs}
+
     def set_table(self, name, header_row, headers, rows, *, first_col=1, styles=None, cf=(),
                   preserved=None):
         """Replace the header row and every row below it with `rows` (one list of
@@ -248,9 +604,12 @@ class Book:
         style, width)}. cf: [(header, [(formula using {c} for the column, dxf)])].
         preserved: optional SheetRow entries aligned with rows; untouched cells
         keep their original raw XML and only `SheetRow.updated` cells are rewritten.
-        A table needs at least one data row, so an empty one keeps a blank row."""
-        part = self.sheet_part(name)
-        table = self.table_part(name)
+        A table needs at least one data row, so an empty one keeps a blank row.
+        Existing table column definitions and metadata are kept byte-exact when the
+        schema matches; only the table and autoFilter ranges are updated."""
+        table_info = self._prepare_table(name, header_row, headers, first_col)
+        part = table_info["part"]
+        table = table_info["table"]
         xml = self.text(part)
         prefix = re.search(r"<((?:\w+:)?)worksheet\b", xml).group(1)
         styles = styles or {}
@@ -258,6 +617,27 @@ class Book:
         preserved = list(preserved) if preserved else []
         letters = [get_column_letter(first_col + i) for i in range(len(headers))]
         first_data = header_row + 1
+
+        planned = []
+        next_row = first_data
+        for i, _values in enumerate(rows):
+            pres = preserved[i] if i < len(preserved) else None
+            if pres is not None:
+                row_number = pres.row_number
+                next_row = max(next_row, row_number + 1)
+            else:
+                row_number = next_row
+                next_row += 1
+            planned.append((pres, row_number))
+        for pres, row_number in planned:
+            if pres is not None:
+                continue
+            for _c1, r1, _c2, r2, kind, anchor, range_ref in self.protected_ranges.get(name, ()):
+                if r1 <= row_number <= r2:
+                    raise ValueError(
+                        f"{self.path.name}: appending row {row_number} to sheet {name!r} "
+                        f"would overlap {kind} formula range {range_ref} (anchor {anchor}) "
+                        "and cannot be preserved safely")
 
         def cell(ref, value, style):
             s = f' s="{style}"' if style is not None else ""
@@ -314,16 +694,13 @@ class Book:
 
         xml = re.sub(rf'<{prefix}row\b[^>]*?\br="(\d+)"[^>]*?(?:/>|>.*?</{prefix}row>)', keep, xml, flags=re.S)
         data_rows = []
-        next_row = first_data
         for i, values in enumerate(rows):
-            pres = preserved[i] if i < len(preserved) else None
+            pres, row_number = planned[i]
             if pres is not None:
                 data_rows.append(updated_row_xml(pres, values) if pres.updated else pres.raw_xml)
-                next_row = max(next_row, pres.row_number + 1)
             else:
-                data_rows.append(row_xml(next_row, values, 1))
-                next_row += 1
-        last_row = next_row - 1
+                data_rows.append(row_xml(row_number, values, 1))
+        last_row = max(row_number for _pres, row_number in planned)
         body = row_xml(header_row, headers, 0) + "".join(data_rows)
         if f"</{prefix}sheetData>" not in xml:
             xml = re.sub(rf"<{prefix}sheetData\s*/>", f"<{prefix}sheetData></{prefix}sheetData>", xml)
@@ -361,20 +738,139 @@ class Book:
             xml = xml[:end] + blocks + xml[end:]
         self.put(part, xml)
 
-        t = self.text(table)
-        tp = re.search(r"<((?:\w+:)?)table\b", t).group(1)
+        t = table_info["text"]
+        tp = table_info["prefix"]
         ref = f"{letters[0]}{header_row}:{letters[-1]}{last_row}"
-        t = re.sub(rf'(<{tp}table\b[^>]*?\bref=")[^"]*(")', rf"\g<1>{ref}\2", t, count=1)
-        t = re.sub(rf'(<{tp}autoFilter\b[^>]*?\bref=")[^"]*(")', rf"\g<1>{ref}\2", t)
-        columns = f'<{tp}tableColumns count="{len(headers)}">' + "".join(
-            f'<{tp}tableColumn id="{i}" name="{escape(h)}" />' for i, h in enumerate(headers, 1)
-        ) + f"</{tp}tableColumns>"
-        t = re.sub(rf"<{tp}tableColumns\b.*?</{tp}tableColumns>", lambda _: columns, t, flags=re.S)
-        t = re.sub(rf"<{tp}sortState\b.*?</{tp}sortState>", "", t, flags=re.S)
+        t = re.sub(rf'(<{tp}table\b[^>]*?\bref=")[^"]*(")',
+                   lambda m: m.group(1) + ref + m.group(2), t, count=1)
+        t = re.sub(rf'(<{tp}autoFilter\b[^>]*?\bref=")[^"]*(")',
+                   lambda m: m.group(1) + ref + m.group(2), t, count=1)
         self.put(table, t)
+
+    def _calc_chain_part(self):
+        rels_part = "xl/_rels/workbook.xml.rels"
+        if rels_part in self.parts:
+            for tag in re.findall(r"<(?:\w+:)?Relationship\b[^>]*>", self.text(rels_part)):
+                a = _attrs(tag)
+                if a.get("Type", "").rstrip("/").endswith("/calcChain"):
+                    target = a.get("Target", "")
+                    part = target.lstrip("/") if target.startswith("/") else \
+                        posixpath.normpath(posixpath.join("xl", target))
+                    if part not in self.parts:
+                        raise ValueError(
+                            f"{self.path.name}: calculation chain target {target!r} is "
+                            "missing and cannot be preserved safely")
+                    return part
+        for part in self.parts:
+            if part.lower() == "xl/calcchain.xml":
+                return part
+        return None
+
+    def _sync_calc_chain(self):
+        part = self._calc_chain_part()
+        if part is None:
+            return
+        text = self.text(part)
+        m = re.search(r'<((?:\w+:)?)calcChain\b([^>]*?)(?:/>|>(.*?)</\1calcChain>)',
+                      text, re.S)
+        if not m:
+            raise ValueError(
+                f"{self.path.name}: unsupported calculation chain in {part!r} cannot be "
+                "preserved safely by the merge writer")
+        cp = m.group(1)
+        attrs_text = m.group(2)
+        inner = m.group(3) or ""
+        worksheets = self._worksheets()
+        sheet_ids = {str(sid): part_name for _name, sid, part_name in worksheets if sid}
+        old_entries = []
+        last_i = None
+        stripped = inner
+        for cm in re.finditer(rf'<{cp}c\b([^>]*?)(?:/>|>\s*</{cp}c>)', inner, re.S):
+            a = _attrs(cm.group(1))
+            if set(a) - {"r", "i"}:
+                raise ValueError(
+                    f"{self.path.name}: unsupported calculation chain entry attributes "
+                    f"in {part!r} cannot be preserved safely by the merge writer")
+            ref = a.get("r")
+            box = _parse_range_ref(ref) if ref else None
+            if box is None or box[0] != box[2] or box[1] != box[3]:
+                raise ValueError(
+                    f"{self.path.name}: unsupported calculation chain entry in {part!r} "
+                    "cannot be preserved safely by the merge writer")
+            sheet_i = a.get("i", last_i)
+            if sheet_i is None or str(sheet_i) not in sheet_ids:
+                raise ValueError(
+                    f"{self.path.name}: calculation chain entry {ref!r} references an "
+                    "unknown sheet and cannot be preserved safely by the merge writer")
+            last_i = str(sheet_i)
+            old_entries.append((ref.upper(), last_i))
+            stripped = stripped.replace(cm.group(0), "", 1)
+        if stripped.strip():
+            raise ValueError(
+                f"{self.path.name}: unsupported calculation chain content in {part!r} "
+                "cannot be preserved safely by the merge writer")
+        generated = []
+        for _name, sid, sheet_part in worksheets:
+            if not sid or sheet_part not in self.parts:
+                continue
+            sheet_xml = self.text(sheet_part)
+            pm = re.search(r"<((?:\w+:)?)worksheet\b", sheet_xml)
+            if not pm:
+                continue
+            sp = pm.group(1)
+            for cm in re.finditer(rf'<{sp}c\b([^>]*?)(?:/>|>(.*?)</{sp}c>)',
+                                  sheet_xml, re.S):
+                content = cm.group(2) or ""
+                if not re.search(rf"<{sp}f\b", content):
+                    continue
+                a = _attrs(cm.group(1))
+                ref = a.get("r")
+                if ref:
+                    generated.append((ref.upper(), str(sid)))
+        if old_entries == generated:
+            return
+        if not generated:
+            self._remove_calc_chain(part)
+            return
+        entries_xml = "".join(
+            f'<{cp}c r="{escape(ref)}" i="{escape(sid)}" />'
+            for ref, sid in generated)
+        new_text = (text[:m.start()] + f'<{cp}calcChain{attrs_text}>{entries_xml}'
+                    f'</{cp}calcChain>' + text[m.end():])
+        self.put(part, new_text)
+
+    def _remove_calc_chain(self, part):
+        self.parts.pop(part, None)
+        self.changed.discard(part)
+        rels_part = "xl/_rels/workbook.xml.rels"
+        if rels_part in self.parts:
+            rels_text = self.text(rels_part)
+
+            def drop_rel(m):
+                a = _attrs(m.group(0))
+                return "" if a.get("Type", "").rstrip("/").endswith("/calcChain") else m.group(0)
+
+            updated = re.sub(r"<(?:\w+:)?Relationship\b[^>]*/>", drop_rel,
+                             rels_text)
+            if updated != rels_text:
+                self.put(rels_part, updated)
+        ct_part = "[Content_Types].xml"
+        if ct_part in self.parts:
+            ct_text = self.text(ct_part)
+
+            def drop_override(m):
+                a = _attrs(m.group(0))
+                part_name = a.get("PartName", "").lstrip("/")
+                return "" if part_name == part else m.group(0)
+
+            updated = re.sub(r"<(?:\w+:)?Override\b[^>]*/>", drop_override,
+                             ct_text)
+            if updated != ct_text:
+                self.put(ct_part, updated)
 
     def save(self, dest=None):
         """Write to a temp file beside dest, then replace it in one step."""
+        self._sync_calc_chain()
         dest = Path(dest or self.path)
         fd, tmp_name = tempfile.mkstemp(suffix=".xlsx", dir=str(dest.parent))
         os.close(fd)

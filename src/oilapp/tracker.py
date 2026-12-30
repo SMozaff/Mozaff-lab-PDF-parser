@@ -176,8 +176,10 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
     oil_headers(tracker)
     backup(tracker, Path(backups_dir))
     book = Book(tracker)
-    _, oil_rows = book.read_table("Oil samples", OIL_HEADER_ROW)
-    _, log_rows = book.read_table("PDF Import Log", 1)
+    _, oil_rows = book.read_table("Oil samples", OIL_HEADER_ROW,
+                                  identifier_headers=("Lab ID", "Record ID"))
+    _, log_rows = book.read_table("PDF Import Log", 1,
+                                  identifier_headers=("Lab ID", "Record ID"))
     by_lab_id = {str(r["Lab ID"]): r for r in oil_rows if r["Lab ID"] != ""}
 
     reports = []
