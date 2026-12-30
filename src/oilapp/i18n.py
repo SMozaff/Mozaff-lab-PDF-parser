@@ -24,6 +24,12 @@ def tr(text: str) -> str:
     return FA.get(text, text) if _language == "fa" else text
 
 
+def display_number(value: int | str) -> str:
+    """Format a UI count or step number while leaving data identifiers untouched."""
+    text = str(value)
+    return text.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")) if _language == "fa" else text
+
+
 def read_settings(path: Path) -> dict:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))

@@ -5,6 +5,11 @@ One source for the in-app guide, the table tooltips and docs/FLAGS.md
 """
 from .i18n import tr
 
+_SEARCH_CHARS = str.maketrans(
+    "يىك۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩_\u200c",
+    "ییک01234567890123456789  ",
+)
+
 # (flag, meaning, what to do)
 GROUPS = [
     ("Duplicates (review screen)", [
@@ -98,9 +103,14 @@ NOT_SHOWN = (
 _BY_NAME = {flag: (meaning, action) for _, rows in GROUPS for flag, meaning, action in rows}
 
 
+def _flag_title(flag: str) -> str:
+    label = tr(flag)
+    return flag if label == flag else f"{label} ({flag})"
+
+
 def describe(flag: str) -> str:
     meaning, action = _BY_NAME.get(flag, ("No explanation available.", ""))
-    return f"{flag}: {tr(meaning)}" + (f"\n{tr('What to do:')} {tr(action)}" if action else "")
+    return f"{_flag_title(flag)}: {tr(meaning)}" + (f"\n{tr('What to do:')} {tr(action)}" if action else "")
 
 
 def explain_file(action: str, detail: str) -> str:
@@ -119,7 +129,7 @@ def search_markdown(query: str) -> str:
     """The guide, narrowed to entries containing every word of the query.
     Underscores and spaces are interchangeable, so "date order" finds DATE_ORDER."""
     def plain(text):
-        return text.lower().replace("_", " ")
+        return text.casefold().translate(_SEARCH_CHARS)
 
     words = plain(query).split()
     if not words:
@@ -132,7 +142,7 @@ def search_markdown(query: str) -> str:
         if hits:
             lines += [f"## {tr(title)}", ""]
             for name, meaning, action in hits:
-                lines += [f"### {tr(name)}", "", tr(meaning), ""]
+                lines += [f"### {_flag_title(name) if action else tr(name)}", "", tr(meaning), ""]
                 if action:
                     lines += [f"**{tr('What to do:')}** {tr(action)}", ""]
     return "\n".join(lines) or tr("Nothing matches. Try one word, such as **date** or **duplicate**.")
@@ -145,7 +155,7 @@ def as_markdown() -> str:
     for title, rows in GROUPS:
         lines += [f"## {tr(title)}", ""]
         for flag, meaning, action in rows:
-            lines += [f"### {flag}", "", tr(meaning), "", f"**{tr('What to do:')}** {tr(action)}", ""]
+            lines += [f"### {_flag_title(flag)}", "", tr(meaning), "", f"**{tr('What to do:')}** {tr(action)}", ""]
     lines += [f"## {tr('File results (Organize step)')}", ""]
     lines += [f"- **{tr(name)}**: {tr(text)}" for name, text in FILE_OUTCOMES]
     lines += ["", f"## {tr('Not shown yet')}", "", tr(NOT_SHOWN)]

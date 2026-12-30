@@ -330,7 +330,7 @@ def test_progress_dialog_counts_outcomes_and_reports_result():
     assert dlg._labels["total"].text() == "3"
     assert dlg._labels["completed"].text() == "3"
     assert dlg._labels["successful"].text() == "1"
-    assert dlg._labels["corrupted"].text() == "1"
+    assert dlg._labels["failed"].text() == "1"
     assert dlg._labels["skipped"].text() == "1"
     assert dlg.close_btn.isEnabled()
     _timer.stop()
@@ -473,3 +473,23 @@ def test_splash_start_button_opens_the_app_only_when_ready():
     assert splash.start_btn.isEnabled()
     splash.start_btn.click()
     assert opened == [1] and not splash.isVisible()
+
+
+def test_persian_field_picker_displays_labels_and_returns_parser_key(monkeypatch):
+    pytest.importorskip("PySide6")
+    from oilapp import i18n
+    from oilapp.ui import main_window
+
+    def choose(_parent, _title, _prompt, labels, _index, _editable):
+        assert len(labels) == len(set(labels)) == len(main_window.EDITABLE_FIELDS)
+        assert "ساعت کارکرد دستگاه" in labels
+        assert "device_hours" not in labels
+        return "ساعت کارکرد دستگاه", True
+
+    monkeypatch.setattr(main_window.QInputDialog, "getItem", choose)
+    previous = i18n.language()
+    try:
+        i18n.set_language("fa")
+        assert main_window._choose_editable_field(None, "اصلاح اطلاعات", "") == "device_hours"
+    finally:
+        i18n.set_language(previous)

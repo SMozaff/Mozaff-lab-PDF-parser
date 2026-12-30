@@ -25,7 +25,7 @@ import re
 import shutil
 from collections import Counter
 from .flag_guide import explain_file
-from .i18n import tr
+from .i18n import display_number, tr
 from .progress import Event, noop
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -255,7 +255,7 @@ def organize(root: Path, now=None, progress=None) -> list:
             existing_shas.add(sha)
             existing_labs.update(c["lab_id"] for c in cases)
             add(FileResult(
-                src.name, "moved", tr("{n} case(s)").format(n=len(cases)), serial, archive_rel, file_flags))
+                src.name, "moved", tr("{n} case(s)").format(n=display_number(len(cases))), serial, archive_rel, file_flags))
         except OrganizeError:
             raise
         except Exception as exc:  # noqa: BLE001 - report per file, keep going
