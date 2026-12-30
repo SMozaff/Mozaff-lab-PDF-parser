@@ -1,0 +1,583 @@
+"""C05: safe recovery from invalid saved UI layouts.
+
+These tests drive real Qt geometry/dock restoration in an offscreen session and
+write only temporary settings files; the user's real config/ui.json is never
+touched.
+"""
+import base64
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QByteArray, QSize, Qt  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QLineEdit,
+    QMainWindow,
+    QWidget,
+)
+
+import oilapp.ui.main_window as mw  # noqa: E402
+from oilapp.review import ReviewItem  # noqa: E402
+from oilapp.ui import review_layout as rl  # noqa: E402
+from oilapp.ui.review_layout import (  # noqa: E402
+    STATE_VERSION,
+    PdfWindow,
+    SectionArea,
+    decode,
+    encode,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+PDF = ROOT / "examples" / "d19-6504_261107_202710.pdf"
+DEFAULT_WINDOW_SIZE = QSize(1200, 750)
+SECTION_NAMES = ("guide", "output", "actions", "table", "log")
+
+_APP = None
+
+
+def _app():
+    global _APP
+    _APP = QApplication.instance() or QApplication([])
+    return _APP
+
+
+def _settings_path(root: Path) -> Path:
+    return Path(root) / "config" / "ui.json"
+
+
+def _write_settings(root: Path, data) -> None:
+    path = _settings_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _write_raw_settings(root: Path, text: str) -> None:
+    path = _settings_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _new_main_window(monkeypatch, tmp_path):
+    _app()
+    monkeypatch.setattr(mw, "_app_root", lambda: tmp_path)
+    return mw.MainWindow()
+
+
+def _assert_layout_error(fn) -> None:
+    error_type = getattr(rl, "LayoutValidationError", None)
+    assert error_type is not None, "review_layout must expose LayoutValidationError"
+    with pytest.raises(error_type):
+        fn()
+
+
+def _section_area(show: bool = True) -> SectionArea:
+    area = SectionArea()
+    area.resize(500, 600)
+    for name in SECTION_NAMES:
+        area.add_section(name, name, QWidget(), scroll=False)
+    area.set_default([180, 60, 100, 320, 160])
+    if show:
+        area.show()
+        _app().processEvents()
+    return area
+
+
+def _make_custom_sections(area: SectionArea) -> None:
+    area.docks[0].hide()
+    area.docks[2].setFloating(True)
+    area.addDockWidget(Qt.LeftDockWidgetArea, area.docks[3])
+    _app().processEvents()
+
+
+def _custom_sections_state() -> str:
+    area = _section_area()
+    try:
+        _make_custom_sections(area)
+        return area.save()
+    finally:
+        area.close()
+
+
+def _assert_default_sections(area: SectionArea) -> None:
+    for dock in area.docks:
+        assert not dock.isHidden(), f"{dock.objectName()} should be visible by default"
+        assert not dock.isFloating(), f"{dock.objectName()} should be docked by default"
+        assert area.dockWidgetArea(dock) != Qt.NoDockWidgetArea, dock.objectName()
+
+
+def _assert_custom_sections(area: SectionArea) -> None:
+    docks = {dock.objectName(): dock for dock in area.docks}
+    assert docks["guide"].isHidden()
+    assert docks["actions"].isFloating()
+    assert area.dockWidgetArea(docks["table"]) == Qt.LeftDockWidgetArea
+    assert not docks["output"].isHidden()
+    assert not docks["log"].isHidden()
+    assert all(area.dockWidgetArea(d) != Qt.NoDockWidgetArea for d in area.docks)
+
+
+def _valid_window_geometry():
+    probe = QMainWindow()
+    probe.resize(720, 560)
+    probe.show()
+    _app().processEvents()
+    expected = probe.size()
+    text = encode(probe.saveGeometry())
+    probe.close()
+    return text, expected
+
+
+def _valid_pdf_geometry():
+    probe = PdfWindow()
+    probe.resize(640, 600)
+    probe.show()
+    _app().processEvents()
+    expected = probe.size()
+    text = encode(probe.saveGeometry())
+    probe.close()
+    return text, expected
+
+
+def _invalid_geometry_values():
+    return [
+        "not valid base64 !!!",
+        "فارسی",
+        "سلام دنیا",
+        encode(QByteArray(b"not qt geometry")),
+        encode(QByteArray(b"\x01\xd9\xd0\xcb")),  # truncated Qt geometry magic
+    ]
+
+
+def _assert_default_main_window(win) -> None:
+    assert win.size() == DEFAULT_WINDOW_SIZE
+    assert not win.isMaximized()
+    _assert_default_sections(win.review.sections)
+    assert win.review.pdf_geometry is None
+
+
+def _preview_root(tmp_path):
+    root = tmp_path / "OilApp"
+    archive = root / "Archive" / "1405-08"
+    archive.mkdir(parents=True)
+    shutil.copy2(PDF, archive / "OA-000001.pdf")
+    return root, "Archive/1405-08/OA-000001.pdf"
+
+
+def _tab_with_preview(root: Path, archive_rel: str):
+    tab = mw.ReviewTab(QLineEdit(str(root)))
+    item = ReviewItem(
+        lab_id="65040197",
+        case_index=0,
+        is_history=False,
+        already_in_tracker=False,
+        flags=[],
+        selected=True,
+        archive_path=archive_rel,
+        page=1,
+    )
+    tab.items = [item]
+    tab.cases = [{}]
+    tab.refresh_table()
+    tab.table.selectRow(0)
+    return tab
+
+
+# A. Valid geometry round-trip
+def test_valid_geometry_round_trip():
+    _app()
+    source = QWidget()
+    source.resize(640, 480)
+    source.show()
+    _app().processEvents()
+    data = source.saveGeometry()
+
+    text = encode(data)
+    assert isinstance(text, str) and text
+    restored_data = decode(text)
+    assert isinstance(restored_data, QByteArray)
+    assert restored_data == data
+
+    target = QWidget()
+    assert target.restoreGeometry(restored_data) is True
+    assert target.size() == QSize(640, 480)
+    source.close()
+    target.close()
+
+
+# B. Valid custom dock layout
+def test_valid_custom_dock_layout_round_trip():
+    _app()
+    source = _section_area()
+    try:
+        _make_custom_sections(source)
+        saved = source.save()
+    finally:
+        source.close()
+
+    target = _section_area()
+    try:
+        target.restore(saved)
+        _app().processEvents()
+        _assert_custom_sections(target)
+    finally:
+        target.close()
+
+
+def test_valid_pdf_geometry_is_restored(tmp_path):
+    _app()
+    root, archive_rel = _preview_root(tmp_path)
+    pdf_geometry, expected_size = _valid_pdf_geometry()
+    tab = _tab_with_preview(root, archive_rel)
+    try:
+        tab.restore_layout({"pdf": pdf_geometry})
+        assert tab.pdf_geometry == pdf_geometry
+        tab.open_pdf()
+        assert tab.pdf_window is not None
+        assert tab.pdf_window.size() == expected_size
+        assert tab.pdf_window.image._source is not None
+        assert not tab.pdf_window.image._source.isNull()
+        assert tab.pdf_geometry == pdf_geometry
+    finally:
+        if tab.pdf_window is not None:
+            tab.pdf_window.close()
+
+
+# C. Invalid Base64
+def test_invalid_base64_is_rejected_and_app_starts_with_defaults(monkeypatch, tmp_path):
+    _assert_layout_error(lambda: decode("not valid base64 !!!"))
+    _assert_layout_error(lambda: decode("abc"))
+
+    bad = "not valid base64 !!!"
+    _write_settings(tmp_path, {"layout": {"window": bad, "sections": bad, "pdf": bad}})
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(win)
+    finally:
+        win.close()
+
+
+# D. Non-ASCII saved values
+def test_non_ascii_saved_values_do_not_crash(monkeypatch, tmp_path):
+    for value in ("فارسی", "سلام دنیا", "😀"):
+        _assert_layout_error(lambda value=value: decode(value))
+
+    persian = "فارسی"
+    _write_settings(
+        tmp_path,
+        {"layout": {"window": persian, "sections": persian, "pdf": persian}},
+    )
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(win)
+    finally:
+        win.close()
+
+
+# E. Invalid value types
+def test_invalid_value_types_are_handled_safely(monkeypatch, tmp_path):
+    assert decode(None) is None
+    for value in (0, 7, True, False, 1.5, [], ["abc"], {}, {"x": "abc"}):
+        _assert_layout_error(lambda value=value: decode(value))
+
+    _write_settings(
+        tmp_path,
+        {"layout": {"window": 123, "sections": ["not", "a", "state"], "pdf": {"x": 1}}},
+    )
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(win)
+    finally:
+        win.close()
+
+
+# F. Valid Base64, invalid Qt data
+@pytest.mark.parametrize("bad_geometry", _invalid_geometry_values())
+def test_invalid_qt_geometry_recovers_to_default_window(monkeypatch, tmp_path, bad_geometry):
+    _write_settings(tmp_path, {"layout": {"window": bad_geometry}})
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(win)
+    finally:
+        win.close()
+
+
+# G. Failed dock-state restoration
+def test_failed_dock_state_restoration_restores_default_sections():
+    _app()
+    area = _section_area()
+    try:
+        _make_custom_sections(area)
+        assert area.docks[0].isHidden() and area.docks[2].isFloating()
+
+        corrupt_state = base64.b64encode(b"not a Qt dock state").decode("ascii")
+        area.restore(corrupt_state)
+        _app().processEvents()
+        _assert_default_sections(area)
+    finally:
+        area.close()
+
+
+# H. State-version incompatibility
+def test_incompatible_dock_state_version_restores_default_sections():
+    _app()
+    area = _section_area()
+    try:
+        default_state = area.saveState(STATE_VERSION)
+        assert default_state
+        _make_custom_sections(area)
+        assert area.docks[0].isHidden() and area.docks[2].isFloating()
+
+        # Valid Qt state, but saved under a different state version.
+        incompatible = encode(area.saveState(STATE_VERSION + 1))
+        area.restore(incompatible)
+        _app().processEvents()
+
+        # The current custom arrangement must not survive a failed restore.
+        _assert_default_sections(area)
+    finally:
+        area.close()
+
+
+# I. Invalid PDF preview geometry
+@pytest.mark.parametrize("bad_pdf_geometry", _invalid_geometry_values())
+def test_invalid_pdf_geometry_still_opens_preview(tmp_path, bad_pdf_geometry):
+    _app()
+    root, archive_rel = _preview_root(tmp_path)
+    tab = _tab_with_preview(root, archive_rel)
+    try:
+        tab.restore_layout({"pdf": bad_pdf_geometry})
+        assert tab.pdf_geometry is None
+        tab.open_pdf()
+        assert tab.pdf_window is not None
+        assert tab.pdf_window.size() == QSize(*PdfWindow.DEFAULT_SIZE)
+        assert tab.pdf_window.image._source is not None
+        assert not tab.pdf_window.image._source.isNull()
+        assert tab.pdf_geometry is None
+    finally:
+        if tab.pdf_window is not None:
+            tab.pdf_window.close()
+
+
+# J. Independent component recovery
+@pytest.mark.parametrize(
+    "corrupt_component",
+    ["window", "sections", "pdf"],
+)
+def test_component_recovery_is_independent(monkeypatch, tmp_path, corrupt_component):
+    valid_window, expected_window = _valid_window_geometry()
+    valid_sections = _custom_sections_state()
+    valid_pdf, expected_pdf = _valid_pdf_geometry()
+    layout = {"window": valid_window, "sections": valid_sections, "pdf": valid_pdf}
+    if corrupt_component == "window":
+        layout["window"] = encode(QByteArray(b"\x01\xd9\xd0\xcb"))
+    elif corrupt_component == "sections":
+        layout["sections"] = encode(QByteArray(b"corrupt dock state"))
+    else:
+        layout["pdf"] = "فارسی"
+
+    _write_settings(
+        tmp_path,
+        {
+            "layout": layout,
+            "language": "fa",
+            "first_run_done": True,
+            "other_preference": {"keep": 1},
+        },
+    )
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        # Unrelated preferences are never modified just by starting up.
+        settings = json.loads(_settings_path(tmp_path).read_text(encoding="utf-8"))
+        assert settings["language"] == "fa"
+        assert settings["first_run_done"] is True
+        assert settings["other_preference"] == {"keep": 1}
+
+        if corrupt_component == "window":
+            assert win.size() == DEFAULT_WINDOW_SIZE
+            _assert_custom_sections(win.review.sections)
+            assert win.review.pdf_geometry == valid_pdf
+        elif corrupt_component == "sections":
+            assert win.size() == expected_window
+            _assert_default_sections(win.review.sections)
+            assert win.review.pdf_geometry == valid_pdf
+        else:
+            assert win.size() == expected_window
+            _assert_custom_sections(win.review.sections)
+            assert win.review.pdf_geometry is None
+    finally:
+        win.close()
+
+
+# K. Missing or malformed settings
+@pytest.mark.parametrize(
+    "settings_text",
+    [
+        None,
+        "{definitely not json",
+        "[]",
+        '{"layout": "not a dictionary"}',
+        '{"layout": {}}',
+        '{"language": "fa", "first_run_done": true}',
+    ],
+)
+def test_missing_or_malformed_settings_start_with_defaults(monkeypatch, tmp_path, settings_text):
+    if settings_text is not None:
+        _write_raw_settings(tmp_path, settings_text)
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(win)
+    finally:
+        win.close()
+
+
+# L. Settings preservation
+def test_settings_preserved_when_recovered_layout_is_saved(monkeypatch, tmp_path):
+    _write_settings(
+        tmp_path,
+        {
+            "language": "fa",
+            "first_run_done": True,
+            "other_preference": "keep me",
+            "layout": {
+                "window": encode(QByteArray(b"\x01\xd9\xd0\xcb")),
+                "sections": "فارسی",
+                "pdf": "not base64 !!!",
+            },
+        },
+    )
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(win)
+        win.show()
+        _app().processEvents()
+        win.close()
+        _app().processEvents()
+    finally:
+        win.close()
+
+    saved = json.loads(_settings_path(tmp_path).read_text(encoding="utf-8"))
+    assert saved["language"] == "fa"
+    assert saved["first_run_done"] is True
+    assert saved["other_preference"] == "keep me"
+    assert isinstance(saved["layout"], dict)
+    assert isinstance(decode(saved["layout"]["window"]), QByteArray)
+    assert isinstance(decode(saved["layout"]["sections"]), QByteArray)
+    assert list(_settings_path(tmp_path).parent.glob("*.tmp")) == []
+
+
+# M. Persistence after recovery
+def test_recovered_layout_persists_to_next_startup(monkeypatch, tmp_path):
+    _write_settings(
+        tmp_path,
+        {
+            "language": "fa",
+            "first_run_done": True,
+            "layout": {
+                "window": "فارسی",
+                "sections": "فارسی",
+                "pdf": "فارسی",
+            },
+        },
+    )
+    first = _new_main_window(monkeypatch, tmp_path)
+    try:
+        _assert_default_main_window(first)
+        first.show()
+        first.resize(760, 700)
+        _app().processEvents()
+        saved_size = first.size()
+        assert saved_size.width() == 760
+        first.review.sections.docks[-1].hide()  # a valid custom change after recovery
+        _app().processEvents()
+        first.close()
+        _app().processEvents()
+    finally:
+        first.close()
+
+    saved = json.loads(_settings_path(tmp_path).read_text(encoding="utf-8"))
+    assert saved["language"] == "fa"
+    assert saved["first_run_done"] is True
+    assert saved["layout"]["pdf"] is None
+    assert decode(saved["layout"]["window"]) is not None
+    assert decode(saved["layout"]["sections"]) is not None
+
+    second = _new_main_window(monkeypatch, tmp_path)
+    try:
+        assert second.size() == saved_size
+        assert second.review.sections.docks[-1].isHidden()
+        assert not second.review.sections.docks[0].isHidden()
+    finally:
+        second.close()
+
+
+# N. Reset layout
+def test_reset_layout_restores_defaults_and_keeps_preferences(monkeypatch, tmp_path):
+    valid_window, expected_window = _valid_window_geometry()
+    valid_sections = _custom_sections_state()
+    valid_pdf, expected_pdf = _valid_pdf_geometry()
+    _write_settings(
+        tmp_path,
+        {
+            "language": "fa",
+            "first_run_done": True,
+            "other_preference": 42,
+            "layout": {
+                "window": valid_window,
+                "sections": valid_sections,
+                "pdf": valid_pdf,
+            },
+        },
+    )
+    win = _new_main_window(monkeypatch, tmp_path)
+    try:
+        win.show()
+        _app().processEvents()
+        assert win.size() == expected_window
+        _assert_custom_sections(win.review.sections)
+        assert win.review.pdf_geometry == valid_pdf
+
+        # Open a real preview so its geometry is restored and can be reset.
+        archive = tmp_path / "Archive" / "1405-08"
+        archive.mkdir(parents=True)
+        shutil.copy2(PDF, archive / "OA-000001.pdf")
+        item = ReviewItem(
+            lab_id="65040197",
+            case_index=0,
+            is_history=False,
+            already_in_tracker=False,
+            flags=[],
+            selected=True,
+            archive_path="Archive/1405-08/OA-000001.pdf",
+            page=1,
+        )
+        win.review.items = [item]
+        win.review.cases = [{}]
+        win.review.refresh_table()
+        win.review.table.selectRow(0)
+        win.review.open_pdf()
+        assert win.review.pdf_window is not None
+        assert win.review.pdf_window.size() == expected_pdf
+
+        win.review.reset_btn.click()
+        _app().processEvents()
+
+        assert win.size() == DEFAULT_WINDOW_SIZE
+        assert not win.isMaximized()
+        _assert_default_sections(win.review.sections)
+        assert win.review.pdf_geometry is None
+        assert win.review.pdf_window.size() == QSize(*PdfWindow.DEFAULT_SIZE)
+
+        current = json.loads(_settings_path(tmp_path).read_text(encoding="utf-8"))
+        assert current["language"] == "fa"
+        assert current["first_run_done"] is True
+        assert current["other_preference"] == 42
+    finally:
+        if win.review.pdf_window is not None:
+            win.review.pdf_window.close()
+        win.close()

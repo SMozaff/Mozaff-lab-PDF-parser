@@ -48,12 +48,21 @@ from oilapp.ui.widgets import FlagGuideDialog, Foldable, ScaledImage
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
-from oilapp.ui.review_layout import PdfWindow, SectionArea, decode, encode
+from oilapp.ui.review_layout import (
+    LayoutValidationError,
+    PdfWindow,
+    SectionArea,
+    decode,
+    decode_geometry,
+    encode,
+    restore_widget_geometry,
+)
 from oilapp.organizer import organize, start_over
 from oilapp.review import Memory, build_items, extract, merge_items, render_page
 from oilapp.tracker import derive_blank_template
 
 COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides"]
+DEFAULT_WINDOW_SIZE = (1200, 750)
 
 # manifest top_block.fields -- the only case keys apply_overrides (and so
 # "Edit field...") is allowed to touch; matches resolve_asset_code's own
@@ -564,8 +573,7 @@ class ReviewTab(QWidget):
             return
         if self.pdf_window is None:
             self.pdf_window = PdfWindow(self)
-            if self.pdf_geometry:
-                self.pdf_window.restoreGeometry(decode(self.pdf_geometry))
+            self._restore_pdf_geometry()
         pix = QPixmap()
         pix.loadFromData(png, "PNG")
         self.pdf_window.setWindowTitle(f"{tr('Review PDF')} - {it.lab_id}")
@@ -574,14 +582,36 @@ class ReviewTab(QWidget):
         self.pdf_window.raise_()
         self.pdf_window.activateWindow()
 
+    def _restore_pdf_geometry(self) -> None:
+        if self.pdf_window is None or self.pdf_geometry is None:
+            return
+        try:
+            geometry = decode(self.pdf_geometry)
+        except LayoutValidationError:
+            geometry = None
+        if geometry is None or not restore_widget_geometry(self.pdf_window, geometry):
+            self.pdf_window.resize(*PdfWindow.DEFAULT_SIZE)
+            self.pdf_geometry = None
+
     def save_layout(self) -> dict:
         if self.pdf_window is not None:
             self.pdf_geometry = encode(self.pdf_window.saveGeometry())
         return {"sections": self.sections.save(), "pdf": self.pdf_geometry}
 
     def restore_layout(self, data: dict):
+        if not isinstance(data, dict):
+            data = {}
         self.sections.restore(data.get("sections"))
-        self.pdf_geometry = data.get("pdf")
+        self.pdf_geometry = None
+        pdf = data.get("pdf")
+        if pdf is None:
+            return
+        try:
+            geometry = decode_geometry(pdf)
+        except LayoutValidationError:
+            return
+        if geometry is not None:
+            self.pdf_geometry = pdf
 
     def reset_layout(self):
         self.sections.reset()
@@ -736,16 +766,33 @@ class MainWindow(QMainWindow):
         lay.addLayout(head)
         lay.addWidget(tabs, 1)
         self.setCentralWidget(central)
-        self.resize(1200, 750)
+        self.resize(*DEFAULT_WINDOW_SIZE)
         self.review.reset_btn.clicked.connect(self._reset_window)
         layout = read_settings(_first_run_marker()).get("layout")
-        if isinstance(layout, dict):
-            self.restoreGeometry(decode(layout.get("window")))
-            self.review.restore_layout(layout)
+        if not isinstance(layout, dict):
+            layout = {}
+        self._restore_window_geometry(layout.get("window"))
+        self.review.restore_layout(layout)
+
+    def _restore_window_geometry(self, value) -> None:
+        if value is None:
+            return
+        try:
+            geometry = decode_geometry(value)
+        except LayoutValidationError:
+            geometry = None
+        if geometry is None or not restore_widget_geometry(self, geometry):
+            if self.isVisible():
+                self._reset_window()
+            else:
+                # Keep startup hidden for the splash flow; reset only the
+                # normal-window state/size for this hidden window.
+                self.setWindowState(Qt.WindowNoState)
+                self.resize(*DEFAULT_WINDOW_SIZE)
 
     def _reset_window(self):
         self.showNormal()
-        self.resize(1200, 750)
+        self.resize(*DEFAULT_WINDOW_SIZE)
 
     def closeEvent(self, ev):
         if self.isVisible():
