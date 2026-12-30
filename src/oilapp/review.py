@@ -183,6 +183,7 @@ class ReviewItem:
     archive_path: str = ""
     overrides: dict = field(default_factory=dict)
     is_duplicate: bool = False
+    sample_index: int = 0  # exact position in case["samples"] / sample_records()
 
 
 def mark_duplicates(items, cases, fresh_output: bool = False) -> None:
@@ -229,7 +230,8 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
     for idx, c in enumerate(cases):
         site = resolve_site(c.get("job_project") or "") or ""
         code = c.get("code") or ""
-        for rec in sample_records(c, serial=c.get("_serial"), archive_path=c.get("_archive_path")):
+        for sample_index, rec in enumerate(
+                sample_records(c, serial=c.get("_serial"), archive_path=c.get("_archive_path"))):
             lab_id = rec["_lab_id"]
             is_history = bool(rec["_is_history"])
             already = lab_id in known
@@ -247,6 +249,7 @@ def build_items(cases, tracker_path=None, memory: Memory = None):
                 needs_text="UNMAPPED_GLYPH" in flags,
                 page=int(c.get("start") or 1),
                 archive_path=c.get("_archive_path") or "",
+                sample_index=sample_index,
             ))
     mark_duplicates(items, cases, fresh_output=bool(tracker_path) and not known)
     return items
@@ -279,6 +282,8 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
 
     exclude_duplicates: rows marked as duplicates are never written. Either way,
     each Lab ID is written from one copy only, so copies cannot contradict.
+    Only checked, eligible ReviewItems are candidates; each selected case carries
+    the exact sample positions approved for writing.
 
     The tracker is backed up once and saved once (tracker.merge_groups). Returns a list of
     (serial, archive_path, MergeReport) tuples.
@@ -286,24 +291,38 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
     def usable(it):
         return not (exclude_duplicates and it.is_duplicate)
 
-    picked = {it.case_index for it in items if it.selected and usable(it)}
+    def writable(it):
+        return it.selected and usable(it)
+
+    # Only checked, eligible ReviewItems compete to own a Lab ID. Among checked
+    # copies, keep the established order: non-duplicates first, then current
+    # samples before history; Python's stable sort preserves input order for
+    # remaining ties. The identity is the exact sample position, not just the
+    # case: one case may legally contain repeated Lab IDs.
     owner = {}
-    for it in sorted(items, key=lambda i: (not i.selected, i.is_duplicate, i.is_history)):
-        if it.case_index in picked and usable(it):
-            owner.setdefault(it.lab_id, it.case_index)
+    for it in sorted((it for it in items if writable(it)),
+                     key=lambda i: (i.is_duplicate, i.is_history)):
+        owner.setdefault(it.lab_id, (it.case_index, it.sample_index))
+
     groups = {}
     for it in items:
         # Only the reviewer's selection decides. A selected current sample already in
         # the tracker goes through fill-empty-only (Sec. 6); a selected history sample
         # already in the tracker is skipped by merge_groups itself (Sec. 6 "Older samples").
-        if not it.selected or not usable(it):
+        if not writable(it):
+            continue
+        if owner.get(it.lab_id) != (it.case_index, it.sample_index):
             continue
         case = cases[it.case_index]
         eff, _ = apply_overrides(case, it.overrides)
-        eff["_skip_lab_ids"] = {o.lab_id for o in items
-                                if o.case_index == it.case_index and owner.get(o.lab_id) != it.case_index}
         key = (case["_serial"], case["_archive_path"])
-        groups.setdefault(key, {})[it.case_index] = eff
+        by_idx = groups.setdefault(key, {})
+        selected_indexes = {it.sample_index}
+        previous = by_idx.get(it.case_index)
+        if previous is not None:
+            selected_indexes.update(previous.get("_selected_sample_indexes", ()))
+        eff["_selected_sample_indexes"] = selected_indexes
+        by_idx[it.case_index] = eff
     emit = progress or noop
 
     def merged(i, total, serial, archive_path, rep):

@@ -160,6 +160,9 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
       - Lab ID already there: only EMPTY cells are filled. A filled cell that
         disagrees with the PDF is kept and reported as a contradiction.
       - An older (history) sample whose Lab ID is already there is skipped.
+    A case may carry `_selected_sample_indexes` (positions in sample_records)
+    from review.merge_items; those cases write only the selected sample records.
+    Direct callers without that key import every sample record as before.
     A timestamped backup is made first. Nothing is written to the tracker until
     every group has been merged; on any error the file is left as it was.
     """
@@ -175,7 +178,12 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
     for i, (cases, serial, archive_path) in enumerate(groups, 1):
         report = MergeReport()
         for case in cases:
-            for rec in sample_records(case, serial=serial, archive_path=archive_path):
+            selected = case.get("_selected_sample_indexes")
+            if selected is not None:
+                selected = set(selected)
+            for index, rec in enumerate(sample_records(case, serial=serial, archive_path=archive_path)):
+                if selected is not None and index not in selected:
+                    continue
                 _merge_record(rec, case, serial, archive_path, oil_rows, log_rows, by_lab_id,
                               report, skip_history_in_tracker)
         reports.append((serial, archive_path, report))
