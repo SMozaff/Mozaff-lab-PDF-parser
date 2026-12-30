@@ -1,27 +1,23 @@
-"""Compare current parser output with the frozen goldens (tests/golden)."""
-import json, pathlib, hashlib, sys
-import pytest
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-GOLD = ROOT / "tests" / "golden"
-SAMPLES = pathlib.Path(__import__("os").environ.get("OILAPP_SAMPLES", "/mnt/user-data/uploads"))
+"""Compare current parser output with the frozen goldens (tests/golden).
+
+C04: reference fixtures are committed under examples/ and tests/golden/.
+Missing, malformed, or mismatched fixtures fail the test rather than skipping.
+"""
+import json
+
+from reference_fixtures import (
+    check_case_sets,
+    collect_case_results,
+    load_reference_fixtures,
+)
 
 
-def _run_all():
-    sys.path.insert(0, str(ROOT / "src"))
-    from oilapp.parser import parse_file
-    got = {}
-    for pdf in sorted(SAMPLES.glob("*.pdf")):
-        cases, flags = parse_file(pdf)
-        for c in cases:
-            got[c["lab_id"]] = (hashlib.sha256(pdf.read_bytes()).hexdigest(), c, flags.get(c["lab_id"], []))
-    return got
-
-
-@pytest.mark.skipif(not SAMPLES.exists() or not any(SAMPLES.glob("*.pdf")), reason="sample PDFs not present")
 def test_parser_output_matches_goldens():
-    got = _run_all()
-    golden = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in GOLD.glob("*.json")}
-    assert set(got) == set(golden), "case set changed"
+    fixtures = load_reference_fixtures()
+    got = collect_case_results(fixtures.pdfs)
+    golden = fixtures.goldens
+    check_case_sets(got.keys(), golden.keys())
+
     diffs = []
     for lid, (sha, case, flags) in got.items():
         g = golden[lid]
