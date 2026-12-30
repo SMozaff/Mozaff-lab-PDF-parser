@@ -200,8 +200,8 @@ def validate_reference_pdfs(pdfs, goldens) -> dict:
         extra_bits = [f"{hashes[sha]} ({sha})" for sha in extra]
         raise ReferenceFixtureError(
             "Reference PDF set does not match golden source_sha256 values. "
-            f"Missing expected PDF content: {missing_bits or 'none'}. "
-            f"Unexpected PDF content: {extra_bits or 'none'}."
+            f"Missing expected PDF content: {'; '.join(missing_bits) or 'none'}. "
+            f"Unexpected PDF content: {'; '.join(extra_bits) or 'none'}."
         )
     return hashes
 
