@@ -154,9 +154,12 @@ def apply(app, language: str = "en") -> None:
 
     family, qss = FONT_FAMILY, QSS
     if language == "fa":
-        QFontDatabase.addApplicationFont(str(ROOT / "assets" / "fonts" / "Yekan.ttf"))
-        family = "Yekan"
-        qss = QSS.replace(FONT_FALLBACK, "Yekan, " + FONT_FALLBACK)
+        font_id = QFontDatabase.addApplicationFont(str(ROOT / "assets" / "fonts" / "Yekan.ttf"))
+        families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+        if families:
+            family = families[0]
+            qss = qss.replace(FONT_FALLBACK, f'"{family}", {FONT_FALLBACK}')
+        qss = qss.replace("text-align: left", "text-align: right").replace("margin-right: 4px", "margin-left: 4px")
         app.setLayoutDirection(Qt.RightToLeft)
         # Qt's own buttons (OK, Cancel, Yes, No) and standard dialogs
         translator = QTranslator(app)

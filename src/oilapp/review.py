@@ -35,7 +35,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from .asset import resolve_site
-from .i18n import tr
+from .i18n import display_number, tr
 from .mapping import sample_records
 from .parser import parse_file
 from .organizer import CACHE_REL
@@ -136,7 +136,7 @@ def build_cases(root: Path, progress=None):
                        level="error", outcome="error"))
             raise value
         cases, flags = value
-        emit(Event("extract", tr("extracted: {path} - {n} case(s)").format(path=archive_rel, n=len(cases)), index=i, total=total,
+        emit(Event("extract", tr("extracted: {path} - {n} case(s)").format(path=archive_rel, n=display_number(len(cases))), index=i, total=total,
                    level="ok", outcome="extracted"))
         serial_by_lab = {str(r[col["Lab ID"]]): r for r in index_rows}
         for c in cases:
@@ -308,12 +308,12 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
 
     def merged(i, total, serial, archive_path, rep):
         emit(Event("merge", tr("merged: {serial} - new rows {new}, filled cells {filled}").format(
-            serial=serial, new=rep.new_rows, filled=rep.filled_cells),
+            serial=serial, new=display_number(rep.new_rows), filled=display_number(rep.filled_cells)),
                    index=i, total=total, level="ok", outcome="merged"))
 
     batch = [(list(by_idx.values()), serial, archive_path)
              for (serial, archive_path), by_idx in groups.items()]
-    emit(Event("merge", tr("Merging {n} file(s); the tracker is saved once, at the end").format(n=len(batch)),
+    emit(Event("merge", tr("Merging {n} file(s); the tracker is saved once, at the end").format(n=display_number(len(batch))),
                index=0, total=len(batch)))
     try:
         reports = merge_groups(tracker_copy, batch, backups_dir, progress=merged)

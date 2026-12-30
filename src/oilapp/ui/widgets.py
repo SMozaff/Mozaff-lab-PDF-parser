@@ -30,7 +30,8 @@ class Foldable(QWidget):
         self._apply(expanded)
 
     def _apply(self, expanded: bool):
-        self.button.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        collapsed = Qt.LeftArrow if self.isRightToLeft() else Qt.RightArrow
+        self.button.setArrowType(Qt.DownArrow if expanded else collapsed)
         self.body.setVisible(expanded)
 
 

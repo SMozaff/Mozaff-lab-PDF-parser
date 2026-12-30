@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from oilapp.flag_guide import describe, explain_file
-from oilapp.i18n import LANGUAGES, language, read_settings, save_setting, set_language, tr
+from oilapp.i18n import LANGUAGES, language, read_settings, save_setting, set_language, display_number, tr
 from oilapp.ui.widgets import FlagGuideDialog, Foldable, ScaledImage
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
@@ -66,6 +66,13 @@ EDITABLE_FIELDS = [
 ]
 
 
+def _choose_editable_field(parent, title, prompt):
+    # Display translated labels while keeping the parser keys for corrections.
+    fields = {tr(key): key for key in EDITABLE_FIELDS}
+    label, accepted = QInputDialog.getItem(parent, title, prompt, list(fields), 0, False)
+    return fields[label] if accepted else None
+
+
 def _app_root() -> Path:
     # Frozen (PyInstaller) builds keep config/Inbox/... beside the executable.
     # AppImage: the binary runs from a read-only mount, so use the folder
@@ -81,7 +88,7 @@ def _app_root() -> Path:
 
 def _step_label(number: str, title: str, body: str) -> Foldable:
     """A foldable step explanation shown at the top of a tab."""
-    return Foldable(tr("Step {number}: {title}").format(number=number, title=title), body)
+    return Foldable(tr("Step {number}: {title}").format(number=display_number(number), title=title), body)
 
 
 def merge_summary(reports, items, exclude_duplicates) -> list:
@@ -94,13 +101,14 @@ def merge_summary(reports, items, exclude_duplicates) -> list:
         for lab_id, flags in rep.flags.items():
             for flag in sorted(set(flags)):
                 if flag.startswith("ASSET_"):
-                    lines.append(f"* {serial} Lab ID {lab_id}: {describe(flag).splitlines()[0]}")
+                    lines.append(tr("* {serial} Lab ID {lab_id}: {detail}").format(
+                        serial=serial, lab_id=lab_id, detail=describe(flag).splitlines()[0]))
     duplicates = sum(1 for it in items if it.is_duplicate and (exclude_duplicates or not it.selected))
     unticked = sum(1 for it in items if not it.is_duplicate and not it.selected and not it.is_history)
     if duplicates:
-        lines.append(tr("* {n} duplicate row(s) not used.").format(n=duplicates))
+        lines.append(tr("* {n} duplicate row(s) not used.").format(n=display_number(duplicates)))
     if unticked:
-        lines.append(tr("* {n} current sample(s) not ticked.").format(n=unticked))
+        lines.append(tr("* {n} current sample(s) not ticked.").format(n=display_number(unticked)))
     return [tr("--- Notes on this merge ---")] + lines if lines else []
 
 
@@ -208,13 +216,13 @@ class OrganizeTab(QWidget):
         except Exception as exc:  # noqa: BLE001
             self.log.append(tr("STOPPED: {msg}").format(msg=exc))
             return
-        self.log.append(tr("Start over: {n} PDF(s) are back in Inbox. Click Organize Inbox.").format(n=len(names)))
+        self.log.append(tr("Start over: {n} PDF(s) are back in Inbox. Click Organize Inbox.").format(n=display_number(len(names))))
         self.started_over.emit()
 
     def _log_problems(self, results):
         problems = [r for r in results if r.action != "moved"]
         if problems:
-            self.log.append(tr("\n--- {n} file(s) not processed, and why ---").format(n=len(problems)))
+            self.log.append(tr("\n--- {n} file(s) not processed, and why ---").format(n=display_number(len(problems))))
             for r in problems:
                 self.log.append(f"* {r.name} [{tr(r.action)}]: {explain_file(r.action, r.detail)}")
 
@@ -223,7 +231,7 @@ class OrganizeTab(QWidget):
             self.log.append(tr("Inbox is empty. Add some PDF files above, then click Organize Inbox again."))
         for r in results:
             extra = f" {r.serial} -> {r.archive_path}" if r.serial else ""
-            flags = tr(" flags: {flags}").format(flags=", ".join(r.flags)) if r.flags else ""
+            flags = tr(" flags: {flags}").format(flags=", ".join(tr(flag) for flag in r.flags)) if r.flags else ""
             self.log.append(f"[{tr(r.action)}] {r.name}: {r.detail}{extra}{flags}")
         self._log_problems(results)
 
@@ -461,7 +469,8 @@ class ReviewTab(QWidget):
             return
         duplicates = sum(it.is_duplicate for it in self.items)
         self.result.append(tr("Built review: {rows} sample rows from {cases} cases, {duplicates} duplicate(s) flagged.").format(
-            rows=len(self.items), cases=len(self.cases), duplicates=duplicates))
+            rows=display_number(len(self.items)), cases=display_number(len(self.cases)),
+            duplicates=display_number(duplicates)))
         self.refresh_table()
 
     def _shown(self):
@@ -487,9 +496,9 @@ class ReviewTab(QWidget):
                 use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
             self.table.setItem(r, 0, use)
             kind = tr("history") if it.is_history else tr("current")
-            overrides_text = ", ".join(f"{k}={v}" for k, v in it.overrides.items())
+            overrides_text = ", ".join(f"{tr(k)}={v}" for k, v in it.overrides.items())
             cells = [it.lab_id, kind, tr("yes") if it.already_in_tracker else tr("no"),
-                     ", ".join(it.flags), overrides_text]
+                     ", ".join(tr(flag) for flag in it.flags), overrides_text]
             for c, text in enumerate(cells, start=1):
                 cell = QTableWidgetItem(str(text))
                 if c == 4 and it.flags:
@@ -562,15 +571,14 @@ class ReviewTab(QWidget):
             return
         it = self._row_items[rows[0].row()]
         case = self.cases[it.case_index]
-        field, ok = QInputDialog.getItem(
-            self, tr("Edit field"), tr("Field to correct:"), EDITABLE_FIELDS, 0, False)
-        if not ok:
+        field = _choose_editable_field(self, tr("Edit field"), tr("Field to correct:"))
+        if field is None:
             return
         current = str(it.overrides.get(field, case.get(field) or ""))
-        value, ok = QInputDialog.getText(self, tr("Edit field"), f"{field}:", text=current)
+        value, ok = QInputDialog.getText(self, tr("Edit field"), tr("{field}:").format(field=tr(field)), text=current)
         if ok:
             it.overrides[field] = value
-            self.result.append(tr("{lab_id}: override {field} = {value} (applies on Merge)").format(lab_id=it.lab_id, field=field, value=repr(value)))
+            self.result.append(tr("{lab_id}: override {field} = {value} (applies on Merge)").format(lab_id=it.lab_id, field=tr(field), value=repr(value)))
             self.refresh_table()
 
     def resolve_text(self):
@@ -593,17 +601,16 @@ class ReviewTab(QWidget):
             self.result.append(tr("{lab_id} has no UNMAPPED_GLYPH flag.").format(lab_id=it.lab_id))
             return
         case = self.cases[it.case_index]
-        field, ok = QInputDialog.getItem(
-            self, tr("Resolve text"), tr("Field the unmapped text is in:"), EDITABLE_FIELDS, 0, False)
-        if not ok:
+        field = _choose_editable_field(self, tr("Resolve text"), tr("Field the unmapped text is in:"))
+        if field is None:
             return
         current = str(it.overrides.get(field, case.get(field) or ""))
-        value, ok = QInputDialog.getText(self, tr("Resolve text"), tr("Correct text for {field}:").format(field=field), text=current)
+        value, ok = QInputDialog.getText(self, tr("Resolve text"), tr("Correct text for {field}:").format(field=tr(field)), text=current)
         if ok:
             it.overrides[field] = value
             self.result.append(
                 tr("{lab_id}: typed correction for {field} (this case only, not saved to memory)").format(
-                    lab_id=it.lab_id, field=field))
+                    lab_id=it.lab_id, field=tr(field)))
             self.refresh_table()
 
     def merge(self):
@@ -629,8 +636,9 @@ class ReviewTab(QWidget):
             self.result.append(
                 tr("{serial} ({path}): new rows {new}, filled cells {filled}, contradictions {contra}, "
                    "history skipped {skipped}, history new {history}").format(
-                    serial=serial, path=archive_path, new=rep.new_rows, filled=rep.filled_cells,
-                    contra=len(rep.contradictions), skipped=len(rep.history_skipped), history=len(rep.history_new)))
+                    serial=serial, path=archive_path, new=display_number(rep.new_rows),
+                    filled=display_number(rep.filled_cells), contra=display_number(len(rep.contradictions)),
+                    skipped=display_number(len(rep.history_skipped)), history=display_number(len(rep.history_new))))
         if not reports:
             self.result.append(tr("Nothing selected to merge."))
         summary = merge_summary(reports, items, exclude)

@@ -39,8 +39,13 @@ def test_switching_and_saving(tmp_path):
     try:
         i18n.set_language("fa")
         assert i18n.tr("Close") == "بستن"
-        assert "چه باید کرد" in flag_guide.describe("DUPLICATE_ID_IN_BATCH")
-        assert "###" in flag_guide.search_markdown("تکراری")
+        assert "اقدام پیشنهادی" in flag_guide.describe("DUPLICATE_ID_IN_BATCH")
+        assert "DUPLICATE_ID_IN_BATCH" in flag_guide.search_markdown("تكراري")
+        assert "DATE_ORDER" in flag_guide.search_markdown("نمونه گيري")
+        assert i18n.tr("current") == "جاری"
+        assert i18n.tr("history") == "سابقه"
+        assert "خانه‌های پرشده" in i18n.tr("merged: {serial} - new rows {new}, filled cells {filled}")
+        assert i18n.display_number(12) == "۱۲"
     finally:
         i18n.set_language("en")
     assert i18n.tr("Close") == "Close"
