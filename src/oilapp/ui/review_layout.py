@@ -1,6 +1,7 @@
 """Review tab layout: adjustable sections and the separate PDF review window."""
 import base64
 import binascii
+import struct
 
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtWidgets import QDialog, QDockWidget, QMainWindow, QScrollArea, QVBoxLayout, QWidget
@@ -8,7 +9,25 @@ from PySide6.QtWidgets import QDialog, QDockWidget, QMainWindow, QScrollArea, QV
 from oilapp.ui.widgets import ScaledImage
 
 STATE_VERSION = 1  # bump when the set of sections changes
-_QT_WIDGET_GEOMETRY_MAGIC = b"\x01\xd9\xd0\xcb"
+
+# QWidget::saveGeometry() writes a Qt_4_0 QDataStream payload.  The format is
+# defined in qtbase/src/widgets/kernel/qwidget.cpp: magic (quint32), major and
+# minor version (quint16 each), frameGeometry and normalGeometry (QRect each),
+# screen number (qint32), maximized and full-screen flags (quint8 each), then
+# version 2 adds the screen width (qint32) and version 3 adds geometry (QRect).
+_QT_WIDGET_GEOMETRY_MAGIC = 0x1D9D0CB
+_QT_WIDGET_GEOMETRY_HEADER = struct.Struct(">IHH")
+_QT_WIDGET_GEOMETRY_RECT = struct.Struct(">iiii")
+_QT_WIDGET_GEOMETRY_STATE = struct.Struct(">iBB")
+_QT_WIDGET_GEOMETRY_INT = struct.Struct(">i")
+_QT_WIDGET_GEOMETRY_V1_SIZE = 46
+_QT_WIDGET_GEOMETRY_V2_SIZE = 50
+_QT_WIDGET_GEOMETRY_V3_SIZE = 66
+_QT_WIDGET_GEOMETRY_VERSION_SIZES = {
+    1: _QT_WIDGET_GEOMETRY_V1_SIZE,
+    2: _QT_WIDGET_GEOMETRY_V2_SIZE,
+    3: _QT_WIDGET_GEOMETRY_V3_SIZE,
+}
 
 
 class LayoutValidationError(ValueError):
@@ -48,12 +67,41 @@ def decode(text) -> QByteArray | None:
     return QByteArray(raw)
 
 
-def restore_widget_geometry(widget: QWidget, data: QByteArray | None) -> bool:
-    """Restore saved Qt geometry only when it validates as useful geometry."""
+def _geometry_payload_is_valid(data: QByteArray | None) -> bool:
+    """Validate the complete serialized QWidget geometry structure."""
     if not isinstance(data, QByteArray) or data.isEmpty():
         return False
     raw = bytes(data)
-    if not raw.startswith(_QT_WIDGET_GEOMETRY_MAGIC):
+    if len(raw) < _QT_WIDGET_GEOMETRY_HEADER.size:
+        return False
+    magic, major, _minor = _QT_WIDGET_GEOMETRY_HEADER.unpack_from(raw)
+    expected_size = _QT_WIDGET_GEOMETRY_VERSION_SIZES.get(major)
+    if magic != _QT_WIDGET_GEOMETRY_MAGIC:
+        return False
+    if expected_size is None or len(raw) != expected_size:
+        return False
+
+    frame = _QT_WIDGET_GEOMETRY_RECT.unpack_from(raw, 8)
+    normal = _QT_WIDGET_GEOMETRY_RECT.unpack_from(raw, 24)
+    _screen_number, maximized, full_screen = _QT_WIDGET_GEOMETRY_STATE.unpack_from(raw, 40)
+    if maximized not in (0, 0x2):  # Qt::WindowMaximized
+        return False
+    if full_screen not in (0, 0x4):  # Qt::WindowFullScreen
+        return False
+    if major >= 2:
+        screen_width = _QT_WIDGET_GEOMETRY_INT.unpack_from(raw, 46)[0]
+        if screen_width <= 0:
+            return False
+
+    rects = [frame, normal]
+    if major >= 3:
+        rects.append(_QT_WIDGET_GEOMETRY_RECT.unpack_from(raw, 50))
+    return all(width > 0 and height > 0 for _x, _y, width, height in rects)
+
+
+def restore_widget_geometry(widget: QWidget, data: QByteArray | None) -> bool:
+    """Restore saved Qt geometry only when it validates as useful geometry."""
+    if not _geometry_payload_is_valid(data):
         return False
     try:
         restored = bool(widget.restoreGeometry(data))
@@ -69,6 +117,8 @@ def decode_geometry(text) -> QByteArray | None:
     data = decode(text)
     if data is None:
         return None
+    if not _geometry_payload_is_valid(data):
+        raise LayoutValidationError("saved Qt geometry data is invalid")
     probe = QWidget()
     try:
         valid = restore_widget_geometry(probe, data)
