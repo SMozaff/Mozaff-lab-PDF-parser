@@ -15,11 +15,14 @@ STATE_VERSION = 1  # bump when the set of sections changes
 # minor version (quint16 each), frameGeometry and normalGeometry (QRect each),
 # screen number (qint32), maximized and full-screen flags (quint8 each), then
 # version 2 adds the screen width (qint32) and version 3 adds geometry (QRect).
+# QDataStream writes a QRect as left, top, right, bottom (inclusive), not as
+# x, y, width, height; see qtbase/src/corelib/tools/qrect.cpp.
 _QT_WIDGET_GEOMETRY_MAGIC = 0x1D9D0CB
 _QT_WIDGET_GEOMETRY_HEADER = struct.Struct(">IHH")
 _QT_WIDGET_GEOMETRY_RECT = struct.Struct(">iiii")
 _QT_WIDGET_GEOMETRY_STATE = struct.Struct(">iBB")
 _QT_WIDGET_GEOMETRY_INT = struct.Struct(">i")
+_QT_WIDGET_GEOMETRY_MAX_DIMENSION = 0x7FFFFFFF  # QRect dimensions are signed int
 _QT_WIDGET_GEOMETRY_V1_SIZE = 46
 _QT_WIDGET_GEOMETRY_V2_SIZE = 50
 _QT_WIDGET_GEOMETRY_V3_SIZE = 66
@@ -67,6 +70,17 @@ def decode(text) -> QByteArray | None:
     return QByteArray(raw)
 
 
+def _serialized_rect_has_valid_dimensions(rect: tuple[int, int, int, int]) -> bool:
+    """Check a serialized QRect, whose fields are left, top, right, bottom."""
+    left, top, right, bottom = rect
+    width = right - left + 1
+    height = bottom - top + 1
+    return (
+        1 <= width <= _QT_WIDGET_GEOMETRY_MAX_DIMENSION
+        and 1 <= height <= _QT_WIDGET_GEOMETRY_MAX_DIMENSION
+    )
+
+
 def _geometry_payload_is_valid(data: QByteArray | None) -> bool:
     """Validate the complete serialized QWidget geometry structure."""
     if not isinstance(data, QByteArray) or data.isEmpty():
@@ -96,7 +110,7 @@ def _geometry_payload_is_valid(data: QByteArray | None) -> bool:
     rects = [frame, normal]
     if major >= 3:
         rects.append(_QT_WIDGET_GEOMETRY_RECT.unpack_from(raw, 50))
-    return all(width > 0 and height > 0 for _x, _y, width, height in rects)
+    return all(_serialized_rect_has_valid_dimensions(rect) for rect in rects)
 
 
 def restore_widget_geometry(widget: QWidget, data: QByteArray | None) -> bool:
