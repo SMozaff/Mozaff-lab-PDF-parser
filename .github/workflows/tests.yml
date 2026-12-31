@@ -25,6 +25,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           architecture: x64
+      - name: Reject tracked Python bytecode
+        run: python tests/check_tracked_bytecode.py
       - name: Install Qt runtime libraries (Linux)
         if: runner.os == 'Linux'
         run: |
