@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .archive_guard import checked_workbook
 from .flags import check_measurement_contradiction
 from .i18n import tr
 from .mapping import OIL_SAMPLES_HEADERS, NEVER_FILLED, sample_records
@@ -33,10 +34,7 @@ PROVENANCE = {"PDF Serial Number", "PDF Starting Page"}
 
 def read_rows(tracker: Path, sheet: str, header_row: int):
     """(headers, rows as {header: value}) with blank rows left out. Read-only."""
-    from openpyxl import load_workbook
-
-    wb = load_workbook(tracker, data_only=True, read_only=True)
-    try:
+    with checked_workbook(tracker, data_only=True, read_only=True) as wb:
         values = wb[sheet].iter_rows(min_row=header_row, values_only=True)
         columns = [(i, str(v)) for i, v in enumerate(next(values)) if v not in (None, "")]
         headers = [h for _, h in columns]
@@ -45,8 +43,6 @@ def read_rows(tracker: Path, sheet: str, header_row: int):
             record = {h: ("" if i >= len(row) or row[i] is None else row[i]) for i, h in columns}
             if any(v != "" for v in record.values()):
                 rows.append(record)
-    finally:
-        wb.close()
     return headers, rows
 
 

@@ -30,7 +30,7 @@ from .progress import Event, noop
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from openpyxl import load_workbook
+from .archive_guard import checked_workbook
 
 from .indexer import append_index_rows
 from .parser import parse_file
@@ -96,17 +96,16 @@ def _index_state(index_path: Path):
     shas, labs = set(), set()
     if not index_path.exists():
         return shas, labs
-    wb = load_workbook(index_path, read_only=True)  # closed below: Windows locks open files
-    ws = wb.active
-    headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
-    lab_col = headers.index("Lab ID")
-    sha_col = headers.index("SHA-256")
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        if row[sha_col]:
-            shas.add(str(row[sha_col]))
-        if row[lab_col]:
-            labs.add(str(row[lab_col]))
-    wb.close()
+    with checked_workbook(index_path, read_only=True) as wb:
+        ws = wb.active
+        headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        lab_col = headers.index("Lab ID")
+        sha_col = headers.index("SHA-256")
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            if row[sha_col]:
+                shas.add(str(row[sha_col]))
+            if row[lab_col]:
+                labs.add(str(row[lab_col]))
     return shas, labs
 
 
@@ -134,11 +133,10 @@ def recover_unindexed(root: Path) -> list:
     known = set()
     index_path = root / "Index.xlsx"
     if index_path.exists():
-        wb = load_workbook(index_path, read_only=True)
-        rows = wb.active.iter_rows(values_only=True)
-        col = list(next(rows)).index("Archive path")
-        known = {str(r[col]) for r in rows if r[col]}
-        wb.close()
+        with checked_workbook(index_path, read_only=True) as wb:
+            rows = wb.active.iter_rows(values_only=True)
+            col = list(next(rows)).index("Archive path")
+            known = {str(r[col]) for r in rows if r[col]}
     back = []
     for src in sorted((root / "Archive").rglob("*.pdf")):
         if src.relative_to(root).as_posix() not in known:
@@ -277,12 +275,11 @@ def start_over(root: Path, now=None) -> list:
     index_path = root / "Index.xlsx"
     names = {}
     if index_path.exists():
-        wb = load_workbook(index_path, read_only=True)
-        rows = wb.active.iter_rows(values_only=True)
-        headers = list(next(rows))
-        path_col, name_col = headers.index("Archive path"), headers.index("Original file name")
-        names = {str(r[path_col]): str(r[name_col]) for r in rows if r[path_col] and r[name_col]}
-        wb.close()
+        with checked_workbook(index_path, read_only=True) as wb:
+            rows = wb.active.iter_rows(values_only=True)
+            headers = list(next(rows))
+            path_col, name_col = headers.index("Archive path"), headers.index("Original file name")
+            names = {str(r[path_col]): str(r[name_col]) for r in rows if r[path_col] and r[name_col]}
 
     inbox = root / "Inbox"
     inbox.mkdir(parents=True, exist_ok=True)

@@ -17,6 +17,7 @@ from xml.etree import ElementTree
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from .safeio import replace_durably
+from .archive_guard import checked_archive, checked_workbook
 
 
 class Formula(str):
@@ -234,7 +235,7 @@ def _formula_state_from_xml(xml):
 class Book:
     def __init__(self, path):
         self.path = Path(path)
-        with zipfile.ZipFile(self.path) as zf:
+        with checked_archive(self.path) as (_, zf):
             self.infos = zf.infolist()
             self.parts = {i.filename: zf.read(i.filename) for i in self.infos}
         self.changed = set()
@@ -1021,10 +1022,8 @@ class Book:
         This is a read-only integrity check, not an Excel schema validator or
         formula evaluator. Never re-save through openpyxl.
         """
-        from openpyxl import load_workbook
-
         sheet_names = {part: name for name, _sid, part in self._worksheets()}
-        with zipfile.ZipFile(tmp) as archive:
+        with checked_archive(tmp) as (_, archive):
             for info in archive.infolist():
                 if not info.filename.endswith((".xml", ".rels")):
                     continue
@@ -1037,21 +1036,18 @@ class Book:
                         f"{dest.name}: invalid output XML in {location}: {exc}") from exc
 
         try:
-            workbook = load_workbook(tmp, read_only=True)
+            with checked_workbook(tmp, read_only=True) as workbook:
+                for sheet in workbook.worksheets:
+                    try:
+                        # A stale or missing dimension must not hide a later row.
+                        sheet.reset_dimensions()
+                        for _row in sheet.iter_rows(values_only=True):
+                            pass
+                    except Exception as exc:
+                        raise ValueError(
+                            f"{dest.name}: cannot read generated sheet {sheet.title!r}: {exc}") from exc
         except Exception as exc:
-            raise ValueError(f"{dest.name}: cannot open generated workbook: {exc}") from exc
-        try:
-            for sheet in workbook.worksheets:
-                try:
-                    # A stale or missing dimension must not hide a later row.
-                    sheet.reset_dimensions()
-                    for _row in sheet.iter_rows(values_only=True):
-                        pass
-                except Exception as exc:
-                    raise ValueError(
-                        f"{dest.name}: cannot read generated sheet {sheet.title!r}: {exc}") from exc
-        finally:
-            workbook.close()
+            raise ValueError(f"{dest.name}: cannot open/read generated workbook: {exc}") from exc
 
     def save(self, dest=None, *, before_replace=None):
         """Write to a temp file beside dest, then replace it in one step."""

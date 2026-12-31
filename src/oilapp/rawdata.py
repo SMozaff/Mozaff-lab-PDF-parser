@@ -56,19 +56,17 @@ def _existing_tracker_lab_ids(tracker_path):
     "Already in tracker" (Sec. 6, "Older samples"). Read-only; never assumed."""
     if tracker_path is None:
         return set()
-    from openpyxl import load_workbook
-
-    wb = load_workbook(tracker_path, data_only=True, read_only=True)
-    ws = wb["Oil samples"]
     from .tracker import oil_headers
+    from .archive_guard import checked_workbook
 
     col = oil_headers(tracker_path).index("Lab ID") + 1
     ids = set()
-    for row in ws.iter_rows(min_row=4, min_col=col, max_col=col, values_only=True):
-        v = row[0]
-        if v not in (None, ""):
-            ids.add(str(v))
-    wb.close()
+    with checked_workbook(tracker_path, data_only=True, read_only=True) as wb:
+        ws = wb["Oil samples"]
+        for row in ws.iter_rows(min_row=4, min_col=col, max_col=col, values_only=True):
+            v = row[0]
+            if v not in (None, ""):
+                ids.add(str(v))
     return ids
 
 

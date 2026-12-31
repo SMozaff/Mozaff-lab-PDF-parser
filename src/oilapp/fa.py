@@ -173,6 +173,7 @@ FA = {
     "Cannot obtain the write lock for {name}: {reason}": "دریافت قفل نوشتن برای {name} امکان‌پذیر نیست: {reason}",
     "Cannot obtain the write lock for {name}; another writer may be active: {reason}": "دریافت قفل نوشتن برای {name} امکان‌پذیر نیست؛ ممکن است فرایند نوشتن دیگری فعال باشد: {reason}",
     "{name} changed or became unavailable during the merge. Reload it before retrying.": "{name} هنگام ادغام تغییر کرده یا از دسترس خارج شده است. قبل از تلاش مجدد، آن را دوباره بارگیری کنید.",
+    "Unsafe or invalid ZIP archive {name}: {reason}": "بایگانی ZIP ناامن یا نامعتبر {name}: {reason}",
     "{name} appears to be open in Excel (lock file {lock} present)": "به نظر می‌رسد {name} در اکسل باز است (فایل قفل {lock} وجود دارد)",
     "refusing to overwrite an existing file: {path}": "فایل موجود بازنویسی نمی‌شود: {path}",
 

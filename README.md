@@ -14,6 +14,28 @@ Status: implemented. The parser (`src/oilapp/parser.py`, `layout.py`), the Persi
 English and Farsi (menu **Language / زبان**, applies after restart). Excel output is always the same.
 Farsi text is in `src/oilapp/fa.py`; the bundled font is Yekan (`assets/fonts/Yekan.ttf`).
 
+## Archive safety limits
+
+XLSX reads and PDF ZIP intake check the ZIP directory and member integrity
+before parsing or extraction. The default limits are deliberately conservative:
+
+| Limit | XLSX | PDF ZIP |
+| --- | ---: | ---: |
+| Compressed archive | 128 MiB | 1 GiB |
+| Members | 10,000 | 10,000 |
+| Central directory | 8 MiB | 8 MiB |
+| Uncompressed member | 64 MiB | 256 MiB |
+| Total uncompressed size | 256 MiB | 2 GiB |
+
+Both reject compression ratios above 1000:1 for members larger than 1 MiB,
+encrypted members, corrupt CRC/size records, unsupported compression (only
+stored/DEFLATE accepted), ZIP64 and multi-disk archives. Workbooks additionally
+reject unsafe and duplicate part names. An archive refused during preflight
+does not publish any of its PDFs or overwrite the tracker. Earlier independent
+sources in the same intake are not rolled back. Split oversized PDF batches
+into smaller ZIPs or select PDF files individually. These limits are not a
+complete XML/PDF sandbox and do not bound every parser allocation.
+
 ## Concurrent tracker writes
 
 Only one importer can write to the same resolved tracker path at a time.
