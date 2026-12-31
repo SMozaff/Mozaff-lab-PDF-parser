@@ -1053,7 +1053,7 @@ class Book:
         finally:
             workbook.close()
 
-    def save(self, dest=None):
+    def save(self, dest=None, *, before_replace=None):
         """Write to a temp file beside dest, then replace it in one step."""
         self._sync_calc_chain()
         dest = Path(dest or self.path)
@@ -1067,7 +1067,7 @@ class Book:
                         out.writestr(info, self.parts[info.filename], compress_type=info.compress_type)
             self._validate_output(tmp, dest)
             tmp.chmod(dest.stat().st_mode & 0o777 if dest.exists() else 0o644)  # mkstemp makes 0600
-            replace_durably(tmp, dest)
+            replace_durably(tmp, dest, before_replace=before_replace)
         finally:
             if tmp.exists():
                 tmp.unlink()

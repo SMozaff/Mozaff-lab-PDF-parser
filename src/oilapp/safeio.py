@@ -17,7 +17,8 @@ class ReplacementDurabilityError(OSError):
     """Replacement completed, but persistence of its directory entry is unconfirmed."""
 
 
-def replace_durably(tmp: Path, dest: Path) -> None:
+def replace_durably(tmp: Path, dest: Path, *, before_replace=None) -> None:
+    """Optionally check a precondition after file sync, just before replacement."""
     tmp, dest = Path(tmp), Path(dest)
     if tmp.parent.resolve() != dest.parent.resolve():
         raise ValueError("temporary and destination files must be in the same directory")
@@ -26,6 +27,8 @@ def replace_durably(tmp: Path, dest: Path) -> None:
         os.fsync(f.fileno())  # data must be on disk before the name points at it
 
     if not _SYNC_DIRECTORIES:
+        if before_replace is not None:
+            before_replace()
         os.replace(tmp, dest)
         return
 
@@ -36,6 +39,8 @@ def replace_durably(tmp: Path, dest: Path) -> None:
     replaced = False
     try:
         try:
+            if before_replace is not None:
+                before_replace()
             os.replace(tmp, dest)
             replaced = True
             os.fsync(directory_fd)  # persist the rename, not just file contents

@@ -8,9 +8,11 @@ history' and 'Machine index' are rebuilt from 'Oil samples' (views.py).
 One merge writes the file once, at the very end, so a half-finished merge is
 never mistaken for a finished tracker.
 """
+import hashlib
 import os
 import re
 import shutil
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -71,6 +73,59 @@ def _lock_file(tracker: Path) -> Path:
 
 class TrackerLockedError(RuntimeError):
     pass
+
+
+@contextmanager
+def _write_lock(tracker: Path):
+    """Nonblocking OS lock on a stable sibling, not the replaceable XLSX.
+
+    Keep the sidecar in place even after release: unlinking it could let a
+    second process lock a different inode. Closing the handle (including on
+    process exit) releases the OS lock. Callers must use the resolved path.
+    """
+    lock_path = tracker.with_name(f".{tracker.name}.oilapp.lock")
+    try:
+        handle = lock_path.open("a+b")
+    except OSError as exc:
+        raise TrackerLockedError(
+            tr("Cannot obtain the write lock for {name}: {reason}").format(
+                name=tracker.name, reason=exc)) from exc
+    with handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                # Windows permits locking a byte beyond the end of a file.
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise TrackerLockedError(
+                tr("Cannot obtain the write lock for {name}; another writer may be active: {reason}").format(
+                    name=tracker.name, reason=exc)) from exc
+        yield
+
+
+def _fingerprint(tracker: Path):
+    digest = hashlib.sha256()
+    with tracker.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def _check_unchanged(tracker: Path, expected):
+    # Detect external edits, including replacement/deletion, not simply mtime.
+    # This is a best-effort check for programs that do not acquire our lock.
+    try:
+        unchanged = _fingerprint(tracker) == expected
+    except OSError:
+        unchanged = False
+    if not unchanged:
+        raise TrackerLockedError(
+            tr("{name} changed or became unavailable during the merge. Reload it before retrying.").format(
+                name=tracker.name))
 
 
 def check_not_locked(tracker: Path):
@@ -154,13 +209,21 @@ def derive_blank_template(source_tracker: Path, dest: Path) -> Path:
     """A new, empty tracker with the same sheets and formatting as source_tracker.
     The source is only read."""
     source_tracker, dest = Path(source_tracker), Path(dest)
-    if dest.exists():
-        raise FileExistsError(tr("refusing to overwrite an existing file: {path}").format(path=dest))
-    oil_headers(source_tracker)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    book = Book(source_tracker)
-    _write(book, [], [])
-    book.save(dest)
+    # Use the same lock as a merge targeting this path, while retaining the
+    # original return path for callers. Recheck existence at commit time.
+    target = dest.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    def require_absent():
+        if target.exists() or dest.is_symlink():
+            raise FileExistsError(tr("refusing to overwrite an existing file: {path}").format(path=dest))
+
+    with _write_lock(target):
+        require_absent()
+        oil_headers(source_tracker)
+        book = Book(source_tracker)
+        _write(book, [], [])
+        book.save(target, before_replace=require_absent)
     return dest
 
 
@@ -178,14 +241,24 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
     Direct callers without that key import every sample record as before.
     A timestamped backup is made first. Nothing is written to the tracker until
     every group has been merged. Errors before replacement leave the file as
-    it was; a post-replacement directory-sync error instead reports that the
-    replacement completed but crash durability could not be confirmed.
+    it was (except for independent external edits); a post-replacement
+    directory-sync error instead reports that the replacement completed but
+    crash durability could not be confirmed. A per-path OS lock covers the
+    entire transaction, and a final fingerprint check detects external edits.
     """
-    tracker = Path(tracker)
+    tracker = Path(tracker).resolve()
+    with _write_lock(tracker):
+        return _merge_locked(tracker, groups, backups_dir, progress, skip_history_in_tracker)
+
+
+def _merge_locked(tracker, groups, backups_dir, progress, skip_history_in_tracker):
     check_not_locked(tracker)
+    expected = _fingerprint(tracker)
     oil_headers(tracker)
-    backup(tracker, Path(backups_dir))
     book = Book(tracker)
+    _check_unchanged(tracker, expected)
+    backup(tracker, Path(backups_dir))
+    _check_unchanged(tracker, expected)
     _, oil_rows = book.read_table("Oil samples", OIL_HEADER_ROW,
                                   identifier_headers=("Lab ID", "Record ID"))
     _, log_rows = book.read_table("PDF Import Log", 1,
@@ -209,8 +282,12 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
             progress(i, len(groups), serial, archive_path, report)
 
     _write(book, oil_rows, log_rows)
-    check_not_locked(tracker)
-    book.save(tracker)
+
+    def before_replace():
+        check_not_locked(tracker)
+        _check_unchanged(tracker, expected)
+
+    book.save(tracker, before_replace=before_replace)
     return reports
 
 
