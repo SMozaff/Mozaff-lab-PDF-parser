@@ -176,6 +176,7 @@ FA = {
     # file results and flag guide
     "Exact copy of a file processed before. Moved to Inbox/Duplicates.": "نسخهٔ دقیق فایلی که قبلاً پردازش شده است. به Inbox/Duplicates منتقل شد.",
     "The same Lab ID occurs twice inside this file ({ids}). Left in Inbox.": "یک شناسهٔ آزمایشگاهی دو بار در این فایل آمده است ({ids}). در صندوق ورودی ماند.",
+    "Sample Lab IDs could not be matched safely ({detail}). Left in Inbox.": "تطبیق مطمئن شناسه‌های آزمایشگاهی نمونه‌ها ممکن نبود ({detail}). فایل در صندوق ورودی ماند.",
     "No lab report was found in it (is it the supported report layout?). Left in Inbox.": "هیچ گزارش آزمایشگاهی در آن پیدا نشد (آیا قالب گزارش پشتیبانی می‌شود؟). در صندوق ورودی ماند.",
     "Processing failed ({detail}). Check whether the file is damaged.": "پردازش ناموفق بود ({detail}). بررسی کنید فایل خراب نباشد.",
     "What to do:": "اقدام پیشنهادی:",

@@ -7,7 +7,7 @@ parse_file(path) returns (cases, flags_by_lab_id):
 import collections
 import re
 from . import textdecode
-from .layout import run as _run, page_kinds
+from .layout import SampleAnchorError, run as _run, page_kinds
 
 from .config import load_manifest
 from . import flags as F
@@ -39,6 +39,9 @@ def _case_flags(case):
     out = set()
     out.update(F.check_site(_site(case.get("job_project"))))
     samples = case["samples"]
+    if not samples:
+        raise SampleAnchorError(f"LAYOUT_NOT_RECOGNISED: page {case.get('start', '?')}, "
+                                f"Lab ID {case.get('lab_id', '')!r}: no sample Lab ID anchors")
     s0 = samples[0]
     out.update(F.check_hours_monotonic([s.get("unit_hours") for s in samples]))
     for s in samples:

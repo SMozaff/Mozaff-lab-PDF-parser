@@ -120,6 +120,8 @@ def explain_file(action: str, detail: str) -> str:
     if action == "held" and detail.startswith("DUPLICATE_LAB_ID_IN_FILE"):
         ids = detail.partition(":")[2].strip()
         return tr("The same Lab ID occurs twice inside this file ({ids}). Left in Inbox.").format(ids=ids)
+    if action == "held" and detail.startswith(("LAYOUT_NOT_RECOGNISED", "LAB_ID_MISMATCH_PAGE_HEADER_VS_TABLE")):
+        return tr("Sample Lab IDs could not be matched safely ({detail}). Left in Inbox.").format(detail=detail)
     if action == "held":
         return tr("No lab report was found in it (is it the supported report layout?). Left in Inbox.")
     return tr("Processing failed ({detail}). Check whether the file is damaged.").format(detail=detail)
