@@ -4,6 +4,7 @@ openpyxl is never used to save the tracker: it can drop charts and metadata.
 Only the parts changed here are rewritten; all others are copied byte for byte.
 Works with or without the "x:" prefix (Excel drops it when it re-saves).
 """
+import math
 import os
 import posixpath
 import re
@@ -11,6 +12,7 @@ import tempfile
 import zipfile
 from html import escape, unescape
 from pathlib import Path
+from xml.etree import ElementTree
 
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -19,6 +21,38 @@ from .safeio import replace_durably
 
 class Formula(str):
     """A cell formula, without the leading "="."""
+
+
+# XML 1.0 Char production: tab, LF, CR, BMP outside surrogate/noncharacter
+# endpoints, and supplementary code points. Reject instead of stripping data.
+_INVALID_XML_CHAR = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+_EXCEL_TEXT_LIMIT = 32767
+_EXCEL_NUMBER_MAX = 9.99999999999999e307
+
+
+def _cell_text(value, location, *, literal):
+    text = str(value)
+    bad = _INVALID_XML_CHAR.search(text)
+    if bad:
+        raise ValueError(f"{location}: invalid XML character U+{ord(bad.group()):04X}")
+    # Excel's text storage uses UTF-16. Count code units, not Python code
+    # points, to avoid exceeding the limit when supplementary text is present.
+    if literal and len(text.encode("utf-16-le")) // 2 > _EXCEL_TEXT_LIMIT:
+        raise ValueError(f"{location}: cell text exceeds {_EXCEL_TEXT_LIMIT} UTF-16 code units")
+    # XML normalizes literal CR to LF; a character reference preserves it.
+    return escape(text, quote=False).replace("\r", "&#13;")
+
+
+def _numeric_cell_text(value, location):
+    try:
+        finite = math.isfinite(value)
+    except OverflowError as exc:
+        raise ValueError(f"{location}: numeric value outside Excel's supported range") from exc
+    if not finite:
+        raise ValueError(f"{location}: numeric cell value must be finite")
+    if abs(value) > _EXCEL_NUMBER_MAX:
+        raise ValueError(f"{location}: numeric value outside Excel's supported range")
+    return str(value)
 
 
 class ExistingFormula:
@@ -742,11 +776,15 @@ class Book:
             s = f' s="{style}"' if style is not None else ""
             if value is None or value == "":
                 return f'<{prefix}c r="{ref}"{s} />'
+            location = f"{self.path.name}: sheet {name!r} cell {ref}"
             if isinstance(value, Formula):
-                return f'<{prefix}c r="{ref}"{s}><{prefix}f>{escape(value, quote=False)}</{prefix}f></{prefix}c>'
+                text = _cell_text(value, location, literal=False)
+                return f'<{prefix}c r="{ref}"{s}><{prefix}f>{text}</{prefix}f></{prefix}c>'
             if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return f'<{prefix}c r="{ref}"{s} t="n"><{prefix}v>{value}</{prefix}v></{prefix}c>'
-            return f'<{prefix}c r="{ref}"{s} t="str"><{prefix}v>{escape(str(value), quote=False)}</{prefix}v></{prefix}c>'
+                text = _numeric_cell_text(value, location)
+                return f'<{prefix}c r="{ref}"{s} t="n"><{prefix}v>{text}</{prefix}v></{prefix}c>'
+            text = _cell_text(value, location, literal=True)
+            return f'<{prefix}c r="{ref}"{s} t="str"><{prefix}v>{text}</{prefix}v></{prefix}c>'
 
         def row_xml(number, values, style_index):
             cells = "".join(cell(f"{letters[i]}{number}", v, styles.get(headers[i], (None, None, None))[style_index])
@@ -977,6 +1015,44 @@ class Book:
             if updated != ct_text:
                 self.put(ct_part, updated)
 
+    def _validate_output(self, tmp, dest):
+        """Check package XML and actually read the saved worksheet contents.
+
+        This is a read-only integrity check, not an Excel schema validator or
+        formula evaluator. Never re-save through openpyxl.
+        """
+        from openpyxl import load_workbook
+
+        sheet_names = {part: name for name, _sid, part in self._worksheets()}
+        with zipfile.ZipFile(tmp) as archive:
+            for info in archive.infolist():
+                if not info.filename.endswith((".xml", ".rels")):
+                    continue
+                try:
+                    ElementTree.fromstring(archive.read(info))
+                except (ElementTree.ParseError, UnicodeError) as exc:
+                    sheet = sheet_names.get(info.filename)
+                    location = f"sheet {sheet!r}" if sheet is not None else info.filename
+                    raise ValueError(
+                        f"{dest.name}: invalid output XML in {location}: {exc}") from exc
+
+        try:
+            workbook = load_workbook(tmp, read_only=True)
+        except Exception as exc:
+            raise ValueError(f"{dest.name}: cannot open generated workbook: {exc}") from exc
+        try:
+            for sheet in workbook.worksheets:
+                try:
+                    # A stale or missing dimension must not hide a later row.
+                    sheet.reset_dimensions()
+                    for _row in sheet.iter_rows(values_only=True):
+                        pass
+                except Exception as exc:
+                    raise ValueError(
+                        f"{dest.name}: cannot read generated sheet {sheet.title!r}: {exc}") from exc
+        finally:
+            workbook.close()
+
     def save(self, dest=None):
         """Write to a temp file beside dest, then replace it in one step."""
         self._sync_calc_chain()
@@ -989,9 +1065,7 @@ class Book:
                 for info in self.infos:
                     if info.filename in self.parts:
                         out.writestr(info, self.parts[info.filename], compress_type=info.compress_type)
-            from openpyxl import load_workbook
-
-            load_workbook(tmp, read_only=True).close()
+            self._validate_output(tmp, dest)
             tmp.chmod(dest.stat().st_mode & 0o777 if dest.exists() else 0o644)  # mkstemp makes 0600
             replace_durably(tmp, dest)
         finally:
