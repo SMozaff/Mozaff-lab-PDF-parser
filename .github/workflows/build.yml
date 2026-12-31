@@ -8,13 +8,20 @@ on:
     paths:
       - "requirements/**"
       - ".github/workflows/build.yml"
+      - ".github/workflows/tests.yml"
+      - "tests/release_gate.py"
       - "packaging/appimage/**"
       - "pyproject.toml"
       - "OilApp.spec"
   workflow_dispatch:
 
 jobs:
+  # Local reusable workflow runs on the same commit as this build. Both OS
+  # matrix jobs must succeed; failure, cancellation or skip blocks packaging.
+  validate:
+    uses: ./.github/workflows/tests.yml
   build:
+    needs: validate
     strategy:
       fail-fast: false
       matrix:
@@ -62,15 +69,18 @@ jobs:
         with:
           name: OilApp-${{ runner.os }}
           path: dist/OilApp
+          if-no-files-found: error
       - name: Upload AppImage (Linux)
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: OilApp-${{ runner.os }}-AppImage
           path: dist/appimage/OilApp-x86_64.AppImage
+          if-no-files-found: error
       - name: Upload build (Windows)
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: OilApp-${{ runner.os }}
           path: dist/OilApp.exe
+          if-no-files-found: error
