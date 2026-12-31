@@ -136,7 +136,10 @@ def sample_records(case, *, serial, archive_path):
         rec["Sample date (Jalali)"] = s.get("date_sampled") or ""
         rec["SMR at sample (h)"] = s.get("unit_hours") or ""
         rec["Oil hours at sample (h)"] = s.get("oil_hours") or ""
-        rec["Oil top-up (source units)"] = s.get("oil_added") or "0"  # blank -> 0, closed decision
+        # The blank -> 0 rule applies only to a located sample-table row.
+        # An absent key means the row was not extracted; its value is unknown.
+        if "oil_added" in s:
+            rec["Oil top-up (source units)"] = s["oil_added"] or "0"
         rec["Oil change date (Jalali)"] = s.get("oil_change_date") or ""
         rec["Analysis date (Jalali)"] = s.get("analyse_date") or ""
         rec["Bottle ID"] = s.get("bottle_id") or ""

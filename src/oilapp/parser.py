@@ -17,6 +17,8 @@ MAN = load_manifest()
 _WATER_NEGATIVE = "منفی"
 _CAT = {r["label"]: r for r in MAN["measurement_catalog"]["rows"]}
 _REQUIRED = MAN["validation"]["required_rows"]
+_SAMPLE_ROWS = {label: spec["key"] for label, spec in MAN["sample_columns"]["rows"].items()
+                if label != "Lab ID"}  # identity is validated by layout (A08)
 
 
 def _norm_value(v):
@@ -42,6 +44,14 @@ def _case_flags(case):
     if not samples:
         raise SampleAnchorError(f"LAYOUT_NOT_RECOGNISED: page {case.get('start', '?')}, "
                                 f"Lab ID {case.get('lab_id', '')!r}: no sample Lab ID anchors")
+    # Layout records the exact missing label and omits that field from each
+    # sample dict. Promote those diagnostics to the manifest flag; a missing
+    # key is also structural evidence, even if the diagnostic was lost.
+    # Do not treat a present but empty cell as a missing row.
+    diagnostics = set(case.get("flags") or ())
+    if any(f"MISSING_ROW {label}" in diagnostics or any(key not in s for s in samples)
+           for label, key in _SAMPLE_ROWS.items()):
+        out.add("MISSING_REQUIRED_ROW")
     s0 = samples[0]
     out.update(F.check_hours_monotonic([s.get("unit_hours") for s in samples]))
     for s in samples:
