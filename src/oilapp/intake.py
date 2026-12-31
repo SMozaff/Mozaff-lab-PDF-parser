@@ -9,10 +9,10 @@ purely "take these picked paths, end up with PDFs sitting in Inbox/".
 """
 import os
 import shutil
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .archive_guard import ArchiveValidationError, checked_archive
 from .progress import Event, noop
 from .i18n import tr
 
@@ -64,29 +64,28 @@ def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     Rejects path traversal (.. or absolute members) defensively, since zip
     contents are untrusted input."""
     try:
-        zf = zipfile.ZipFile(src)
-    except zipfile.BadZipFile as exc:
-        raise IntakeError(tr("{name}: not a valid zip file").format(name=src.name)) from exc
+        with checked_archive(src, workbook=False) as (_, zf):
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                member_path = Path(info.filename)
+                if member_path.is_absolute() or ".." in member_path.parts:
+                    result.skipped.append((info.filename, tr("unsafe path inside zip, skipped")))
+                    continue
+                if member_path.suffix.lower() != ".pdf":
+                    result.skipped.append((info.filename, tr("not a .pdf file")))
+                    continue
+                dest = _unique_dest(inbox, member_path.name)
+                def unzip(part, info=info):
+                    with zf.open(info) as fsrc, open(part, "wb") as fdst:
+                        shutil.copyfileobj(fsrc, fdst)
 
-    with zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
-            member_path = Path(info.filename)
-            if member_path.is_absolute() or ".." in member_path.parts:
-                result.skipped.append((info.filename, tr("unsafe path inside zip, skipped")))
-                continue
-            if member_path.suffix.lower() != ".pdf":
-                result.skipped.append((info.filename, tr("not a .pdf file")))
-                continue
-            dest = _unique_dest(inbox, member_path.name)
-            def unzip(part, info=info):
-                with zf.open(info) as fsrc, open(part, "wb") as fdst:
-                    shutil.copyfileobj(fsrc, fdst)
+                _write_pdf(dest, unzip)
+                result.placed.append(dest)
+                emit(Event("intake", tr("added: {name}").format(name=dest.name)))
 
-            _write_pdf(dest, unzip)
-            result.placed.append(dest)
-            emit(Event("intake", tr("added: {name}").format(name=dest.name)))
+    except ArchiveValidationError as exc:
+        raise IntakeError(str(exc)) from exc
 
 
 def _copy_folder(src: Path, inbox: Path, result: IntakeResult, emit=noop):

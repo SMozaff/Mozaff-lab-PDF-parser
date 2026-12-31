@@ -13,7 +13,8 @@ updating a row's status later (Sec. 5.7: Pending -> Moved) must do so itself;
 this module intentionally offers no update/rewrite function, to keep the
 file's append-only guarantee enforced by the only writer that touches it.
 """
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
+from .archive_guard import checked_archive, checked_workbook
 
 from .safeio import replace_durably
 
@@ -36,20 +37,34 @@ def append_index_rows(path, rows):
     safe to round-trip -- unlike the tracker, which blueprint Sec. 11 requires
     zip-level editing for).
     """
-    if path.exists():
-        wb = load_workbook(path)
-        ws = wb.active
-    else:
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Index"
-        ws.append(HEADERS)
+    tmp = path.with_name(path.name + ".tmp")
+    writing = False
+    try:
+        if path.exists():
+            with checked_workbook(path) as wb:
+                writing = True
+                _append_and_save(wb, tmp, rows)
+        else:
+            wb = Workbook()
+            try:
+                wb.active.title = "Index"
+                wb.active.append(HEADERS)
+                writing = True
+                _append_and_save(wb, tmp, rows)
+            finally:
+                wb.close()
+        with checked_archive(tmp):
+            pass
+        replace_durably(tmp, path)
+    finally:
+        if writing and tmp.exists():
+            tmp.unlink()
+    return path
 
+
+def _append_and_save(wb, tmp, rows):
     for row in rows:
-        ws.append([row.get(h, "") for h in HEADERS])
+        wb.active.append([row.get(h, "") for h in HEADERS])
 
     # A power cut must not leave a half-written index.
-    tmp = path.with_name(path.name + ".tmp")
     wb.save(tmp)
-    replace_durably(tmp, path)
-    return path
