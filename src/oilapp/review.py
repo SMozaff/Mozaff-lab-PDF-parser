@@ -159,9 +159,8 @@ def extract(root: Path, tracker_path=None, progress=None):
                "PDFs first, and make sure the working folder is the one where "
                "Organize put them.").format(root=root))
     cases = build_cases(root, progress=progress)
-    flags_by_lab = {c["lab_id"]: c["_flags"] for c in cases}
-    write_rawdata(root / "RawData.xlsx", cases, tracker_path=tracker_path,
-                  flags_by_lab_id=flags_by_lab)
+    # Keep flags attached to their source case; a Lab ID may occur in multiple PDFs.
+    write_rawdata(root / "RawData.xlsx", cases, tracker_path=tracker_path)
     return cases
 
 
