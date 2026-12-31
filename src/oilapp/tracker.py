@@ -177,7 +177,9 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
     from review.merge_items; those cases write only the selected sample records.
     Direct callers without that key import every sample record as before.
     A timestamped backup is made first. Nothing is written to the tracker until
-    every group has been merged; on any error the file is left as it was.
+    every group has been merged. Errors before replacement leave the file as
+    it was; a post-replacement directory-sync error instead reports that the
+    replacement completed but crash durability could not be confirmed.
     """
     tracker = Path(tracker)
     check_not_locked(tracker)

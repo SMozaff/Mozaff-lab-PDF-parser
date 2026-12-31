@@ -28,7 +28,6 @@ Limits (decisions for the user):
   is the same kind of change).
 """
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,6 +41,7 @@ from .organizer import CACHE_REL
 from .rawdata import _existing_tracker_lab_ids, write_rawdata
 from .progress import Event, noop, Cancelled
 from .tracker import merge_groups
+from .safeio import ReplacementDurabilityError, write_text_atomic
 
 MEMORY_REL = Path("config") / "memory.json"
 
@@ -58,10 +58,7 @@ class Memory:
             self.data["schema_source"] = loaded.get("schema_source")
 
     def _save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_text_atomic(self.path, json.dumps(self.data, ensure_ascii=False, indent=1))
 
     # Text memory (Sec. 9). key None means "no reliable key": never stored, never resolved.
     def text_for(self, key):
@@ -336,6 +333,10 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
                index=0, total=len(batch)))
     try:
         reports = merge_groups(tracker_copy, batch, backups_dir, progress=merged)
+    except ReplacementDurabilityError as exc:
+        # The new tracker is already installed; do not claim no write occurred.
+        emit(Event("merge", str(exc), level="error", outcome="error"))
+        raise
     except Exception as exc:  # noqa: BLE001 - reported, then re-raised
         emit(Event("merge", tr("error: nothing was saved: {msg}").format(msg=exc), level="error", outcome="error"))
         raise
