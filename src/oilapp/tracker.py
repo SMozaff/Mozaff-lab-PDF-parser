@@ -112,9 +112,32 @@ def existing_tracker_lab_ids(tracker):
 
 
 def backup(tracker: Path, backup_dir: Path) -> Path:
+    """Copy the pre-write version to a newly reserved, never reused name."""
     backup_dir.mkdir(parents=True, exist_ok=True)
-    dest = backup_dir / f"{tracker.stem}_{datetime.now():%Y%m%d_%H%M%S}{tracker.suffix}"
-    shutil.copy2(tracker, dest)
+    stem = f"{tracker.stem}_{datetime.now():%Y%m%d_%H%M%S}"
+    number = 0
+    with tracker.open("rb") as source:
+        while True:
+            suffix = f"_{number}" if number else ""
+            dest = backup_dir / f"{stem}{suffix}{tracker.suffix}"
+            try:
+                # Exclusive creation is the collision decision, not exists():
+                # another tracker/process may use this directory concurrently.
+                target = dest.open("xb")
+            except FileExistsError:
+                number += 1
+                continue
+            break
+        try:
+            with target:
+                shutil.copyfileobj(source, target)
+                target.flush()
+                os.fsync(target.fileno())
+            shutil.copystat(tracker, dest)
+        except BaseException:
+            # Only remove the reservation made by this call.
+            dest.unlink()
+            raise
     return dest
 
 
