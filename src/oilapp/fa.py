@@ -122,8 +122,8 @@ FA = {
     # progress window and logs
     "Starting...": "در حال شروع...",
     "Cancel": "لغو",
-    "Stop after the current file. Finished work is kept.": "پس از فایل جاری متوقف می‌شود. کارهای انجام‌شده حفظ می‌شوند.",
-    "Cancelling after the current file...": "پس از فایل جاری لغو می‌شود...",
+    "Stop at a safe point. Finished work is kept.": "در نقطه‌ای امن متوقف می‌شود. کارهای انجام‌شده حفظ می‌شوند.",
+    "Cancelling safely...": "در حال لغو ایمن...",
     "Cancelled.": "لغو شد.",
     "cancelled. Run the step again to continue where it stopped.": "لغو شد. همین گام را دوباره اجرا کنید تا از همان‌جا ادامه یابد.",
     "Finished.": "پایان یافت.",
