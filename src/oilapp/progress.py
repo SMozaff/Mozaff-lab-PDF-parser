@@ -28,9 +28,32 @@ ProgressFn = Optional[Callable[[Event], None]]
 
 
 class Cancelled(BaseException):
-    """Raised by a progress callback to stop a job between two files. Not an
-    Exception, so per-file error handling cannot swallow it."""
+    """Raised at a safe cancellation point. Not an Exception, so per-file
+    error handling cannot swallow it."""
 
 
 def noop(_event: Event) -> None:
     return None
+
+
+class CancellableProgress:
+    """A callable progress sink with a separate, silent cancellation check."""
+
+    def __init__(self, emit, is_cancelled):
+        self._emit = emit
+        self._is_cancelled = is_cancelled
+
+    def check_cancelled(self):
+        if self._is_cancelled():
+            raise Cancelled()
+
+    def __call__(self, event):
+        self.check_cancelled()
+        self._emit(event)
+
+
+def check_cancelled(progress):
+    """Optional polling protocol; ordinary progress callbacks still work."""
+    check = getattr(progress, "check_cancelled", None)
+    if check is not None:
+        check()

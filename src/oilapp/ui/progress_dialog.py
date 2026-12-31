@@ -3,13 +3,15 @@
 The work runs in a worker thread and reports through Event objects; the
 dialog only touches widgets from the GUI thread.
 """
+from threading import Event as ThreadEvent
+
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QDialog, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
-from oilapp.progress import Cancelled
+from oilapp.progress import Cancelled, CancellableProgress
 from oilapp.i18n import display_number, tr
 from oilapp.ui.progress_matrix import MatrixState, MatrixWidget
 
@@ -27,16 +29,18 @@ class _Worker(QThread):
     def __init__(self, fn):
         super().__init__()
         self._fn = fn
-        self.cancel_requested = False
+        self._cancel = ThreadEvent()
 
-    def _emit(self, event):
-        if self.cancel_requested:
-            raise Cancelled()
-        self.event.emit(event)
+    def request_cancel(self):
+        self._cancel.set()
+
+    @property
+    def cancel_requested(self):
+        return self._cancel.is_set()
 
     def run(self):
         try:
-            result = self._fn(self._emit)
+            result = self._fn(CancellableProgress(self.event.emit, self._cancel.is_set))
         except Cancelled:
             self.cancelled.emit()
             return
@@ -86,7 +90,7 @@ class ProgressDialog(QDialog):
         buttons.addStretch(1)
         self.cancel_btn = QPushButton(tr("Cancel"))
         self.cancel_btn.setProperty("secondary", True)
-        self.cancel_btn.setToolTip(tr("Stop after the current file. Finished work is kept."))
+        self.cancel_btn.setToolTip(tr("Stop at a safe point. Finished work is kept."))
         self.cancel_btn.clicked.connect(self.cancel)
         buttons.addWidget(self.cancel_btn)
         buttons.addWidget(self.close_btn)
@@ -127,9 +131,9 @@ class ProgressDialog(QDialog):
     def cancel(self):
         if not self._running:
             return
-        self._worker.cancel_requested = True
+        self._worker.request_cancel()
         self.cancel_btn.setEnabled(False)
-        self.status.setText(tr("Cancelling after the current file..."))
+        self.status.setText(tr("Cancelling safely..."))
 
     def _stopped(self):
         message = tr("cancelled. Run the step again to continue where it stopped.")
@@ -152,7 +156,8 @@ class ProgressDialog(QDialog):
 
     # --- events from the worker -----------------------------------------
     def handle(self, event):
-        self.status.setText(event.message)
+        if not (self._running and self._worker.cancel_requested):
+            self.status.setText(event.message)
         if event.total:
             self._counts["total"] = event.total
             self.matrix_state.advance_to(100 * event.index / event.total if event.index else 0)
@@ -176,6 +181,11 @@ class ProgressDialog(QDialog):
             ev.ignore()  # cannot close while work is still running
         else:
             super().closeEvent(ev)
+
+    def accept(self):
+        if self._running:
+            return
+        super().accept()
 
     def reject(self):
         if self._running:
