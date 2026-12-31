@@ -122,9 +122,9 @@ A text test (such as Water) shows an unusual result, not 'Negative' or a limit.
 
 ### MISSING_REQUIRED_ROW
 
-One or more expected measurements were not found on the report.
+One or more expected sample-table rows or measurement rows were not found on the report.
 
-**What to do:** Check whether the lab printed them.
+**What to do:** Compare the report with the extracted values; do not fill unknown values by guessing.
 
 ### MISSING_REQUIRED_SECTION
 
