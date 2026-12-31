@@ -472,12 +472,15 @@ class ReviewTab(QWidget):
 
     def _build_done(self, cases, root, tracker):
         try:
-            self.cases = cases
-            self.memory = Memory(root)
-            self.items = build_items(self.cases, tracker_path=tracker, memory=self.memory)
+            memory = Memory(root)
+            items = build_items(cases, tracker_path=tracker, memory=memory)
         except Exception as exc:  # noqa: BLE001
+            # A rejected tracker must not leave old selectable rows paired
+            # with new case indices, or actionable stale review data.
+            self.reset_review()
             self.result.append(tr("STOPPED: {msg}").format(msg=exc) + "\n" + traceback.format_exc(limit=2))
             return
+        self.cases, self.memory, self.items = cases, memory, items
         duplicates = sum(it.is_duplicate for it in self.items)
         self.result.append(tr("Built review: {rows} sample rows from {cases} cases, {duplicates} duplicate(s) flagged.").format(
             rows=display_number(len(self.items)), cases=display_number(len(self.cases)),

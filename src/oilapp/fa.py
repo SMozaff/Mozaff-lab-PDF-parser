@@ -169,6 +169,8 @@ FA = {
     "Merging {n} file(s); the tracker is saved once, at the end": "در حال ادغام {n} فایل؛ فایل خروجی یک بار در پایان ذخیره می‌شود",
     "error: nothing was saved: {msg}": "خطا: چیزی ذخیره نشد: {msg}",
     "Tracker saved": "فایل خروجی ذخیره شد",
+    "row {row}": "ردیف {row}",
+    "{name}: duplicate Lab IDs in Oil samples ({detail}). Resolve the duplicate rows in the tracker before retrying.": "{name}: شناسه‌های آزمایش تکراری در برگه Oil samples ({detail}). پیش از تلاش مجدد، ردیف‌های تکراری را در فایل رهگیری برطرف کنید.",
     "{name} uses an older or unknown column layout. Choose 'New file' and import the PDFs again.": "ساختار ستون‌های {name} قدیمی یا ناشناخته است. «فایل جدید» را انتخاب کنید و PDFها را دوباره وارد کنید.",
     "Cannot obtain the write lock for {name}: {reason}": "دریافت قفل نوشتن برای {name} امکان‌پذیر نیست: {reason}",
     "Cannot obtain the write lock for {name}; another writer may be active: {reason}": "دریافت قفل نوشتن برای {name} امکان‌پذیر نیست؛ ممکن است فرایند نوشتن دیگری فعال باشد: {reason}",

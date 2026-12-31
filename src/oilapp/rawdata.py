@@ -23,7 +23,7 @@ from openpyxl.utils import get_column_letter
 
 from .config import load_manifest
 from .mapping import OIL_SAMPLES_HEADERS, measurement_tracker_columns, sample_records
-from .tracker import PROVENANCE
+from .tracker import PROVENANCE, existing_tracker_lab_ids
 
 _CAT = {r["label"]: r for r in load_manifest()["measurement_catalog"]["rows"]}
 
@@ -56,18 +56,7 @@ def _existing_tracker_lab_ids(tracker_path):
     "Already in tracker" (Sec. 6, "Older samples"). Read-only; never assumed."""
     if tracker_path is None:
         return set()
-    from .tracker import oil_headers
-    from .archive_guard import checked_workbook
-
-    col = oil_headers(tracker_path).index("Lab ID") + 1
-    ids = set()
-    with checked_workbook(tracker_path, data_only=True, read_only=True) as wb:
-        ws = wb["Oil samples"]
-        for row in ws.iter_rows(min_row=4, min_col=col, max_col=col, values_only=True):
-            v = row[0]
-            if v not in (None, ""):
-                ids.add(str(v))
-    return ids
+    return existing_tracker_lab_ids(tracker_path)
 
 
 def write_rawdata(path, cases, *, serial=None, archive_path=None, source_file=None,
