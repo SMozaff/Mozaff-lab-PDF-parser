@@ -36,6 +36,21 @@ sources in the same intake are not rolled back. Split oversized PDF batches
 into smaller ZIPs or select PDF files individually. These limits are not a
 complete XML/PDF sandbox and do not bound every parser allocation.
 
+## Duplicate Lab IDs in an existing tracker
+
+Oil samples must contain at most one row for each nonblank Lab ID. Review,
+RawData lookup, and the final merge refuse ambiguous trackers, naming the
+conflicting IDs and physical Excel cells (or row numbers). Resolve the
+duplicates manually and rebuild the review; the app never chooses, deletes
+or consolidates an existing row automatically. The PDF Import Log may
+legitimately repeat Lab IDs, and duplicate PDF handling is unchanged.
+
+Integral numeric Excel IDs compare with equivalent decimal text (including
+scientific notation stored as numbers). Literal text is not reformatted:
+leading zeros, whitespace, punctuation and other characters remain
+significant. Blank IDs are ignored for uniqueness. A new blank tracker
+may still use the existing workbook as a schema-only source.
+
 ## Concurrent tracker writes
 
 Only one importer can write to the same resolved tracker path at a time.

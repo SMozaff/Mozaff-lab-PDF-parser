@@ -49,12 +49,67 @@ def read_rows(tracker: Path, sheet: str, header_row: int):
 def oil_headers(tracker: Path) -> list:
     """The Oil samples header row. Any other layout is refused."""
     found, _ = read_rows(tracker, "Oil samples", OIL_HEADER_ROW)
+    _validate_oil_headers(tracker, found)
+    return found
+
+
+def _validate_oil_headers(tracker, found):
     if found != OIL_SAMPLES_HEADERS:
         raise ValueError(
             tr("{name} uses an older or unknown column layout. "
                "Choose 'New file' and import the PDFs again.").format(name=Path(tracker).name)
         )
-    return found
+
+
+class DuplicateTrackerLabIDError(ValueError):
+    """Existing Oil samples rows do not have unique identities."""
+
+
+def _lab_id_key(value):
+    """Compare numeric integral Excel IDs with their literal decimal text.
+
+    Do not reinterpret textual IDs: leading zeros, whitespace and punctuation
+    remain significant. Blank cells do not identify a sample.
+    """
+    if value in (None, ""):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _oil_identity_rows(book):
+    """Return physical rows and a validated unique Lab ID index."""
+    headers, rows = book.read_table("Oil samples", OIL_HEADER_ROW,
+                                    identifier_headers=("Lab ID", "Record ID"))
+    _validate_oil_headers(book.path, headers)
+    by_id = {}
+    locations = {}
+    for row in rows:
+        key = _lab_id_key(row["Lab ID"])
+        if key is None:
+            continue
+        raw = row.raw_cells.get("Lab ID", "")
+        match = re.search(r'\br="([A-Z]+[0-9]+)"', raw.split(">", 1)[0])
+        ref = match.group(1) if match else tr("row {row}").format(row=row.row_number)
+        locations.setdefault(key, []).append(ref)
+        by_id.setdefault(key, row)
+    duplicates = {key: refs for key, refs in locations.items() if len(refs) > 1}
+    if duplicates:
+        detail = "; ".join(f"{key!r}: {', '.join(refs)}" for key, refs in duplicates.items())
+        raise DuplicateTrackerLabIDError(
+            tr("{name}: duplicate Lab IDs in Oil samples ({detail}). "
+               "Resolve the duplicate rows in the tracker before retrying.").format(
+                name=book.path.name, detail=detail))
+    return rows, by_id
+
+
+def existing_tracker_lab_ids(tracker):
+    """Read-only review/RawData lookup using exactly the merge identity rules."""
+    oil_headers(tracker)
+    _, by_id = _oil_identity_rows(Book(tracker))
+    return set(by_id)
+
 
 def backup(tracker: Path, backup_dir: Path) -> Path:
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -235,7 +290,8 @@ def merge_groups(tracker: Path, groups, backups_dir: Path, *, progress=None,
     A case may carry `_selected_sample_indexes` (positions in sample_records)
     from review.merge_items; those cases write only the selected sample records.
     Direct callers without that key import every sample record as before.
-    A timestamped backup is made first. Nothing is written to the tracker until
+    A timestamped backup is made after preflight validation of existing rows.
+    Nothing is written to the tracker until
     every group has been merged. Errors before replacement leave the file as
     it was (except for independent external edits); a post-replacement
     directory-sync error instead reports that the replacement completed but
@@ -253,13 +309,12 @@ def _merge_locked(tracker, groups, backups_dir, progress, skip_history_in_tracke
     oil_headers(tracker)
     book = Book(tracker)
     _check_unchanged(tracker, expected)
-    backup(tracker, Path(backups_dir))
-    _check_unchanged(tracker, expected)
-    _, oil_rows = book.read_table("Oil samples", OIL_HEADER_ROW,
-                                  identifier_headers=("Lab ID", "Record ID"))
+    oil_rows, by_lab_id = _oil_identity_rows(book)
     _, log_rows = book.read_table("PDF Import Log", 1,
                                   identifier_headers=("Lab ID", "Record ID"))
-    by_lab_id = {str(r["Lab ID"]): r for r in oil_rows if r["Lab ID"] != ""}
+    _check_unchanged(tracker, expected)
+    backup(tracker, Path(backups_dir))
+    _check_unchanged(tracker, expected)
 
     reports = []
     for i, (cases, serial, archive_path) in enumerate(groups, 1):
