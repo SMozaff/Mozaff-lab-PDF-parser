@@ -34,6 +34,7 @@ from openpyxl import load_workbook
 
 from .indexer import append_index_rows
 from .parser import parse_file
+from .safeio import ReplacementDurabilityError, write_text_atomic
 
 _JALALI_DATE = re.compile(r"^(\d{4})/(\d{2})/(\d{2})$")
 COUNTER_REL = Path("config") / "serial_counter.json"
@@ -79,10 +80,7 @@ def _read_counter(root: Path) -> int:
 
 def _write_counter(root: Path, nxt: int) -> None:
     p = root / COUNTER_REL
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"next": nxt}), encoding="utf-8")
-    os.replace(tmp, p)
+    write_text_atomic(p, json.dumps({"next": nxt}))
 
 
 def next_serial(root: Path) -> str:
@@ -256,7 +254,9 @@ def organize(root: Path, now=None, progress=None) -> list:
             existing_labs.update(c["lab_id"] for c in cases)
             add(FileResult(
                 src.name, "moved", tr("{n} case(s)").format(n=display_number(len(cases))), serial, archive_rel, file_flags))
-        except OrganizeError:
+        except (OrganizeError, ReplacementDurabilityError):
+            # A counter/index replacement may already be visible. Stop rather
+            # than continue with stale in-memory index state or retry a write.
             raise
         except Exception as exc:  # noqa: BLE001 - report per file, keep going
             add(FileResult(src.name, "error", f"{type(exc).__name__}: {exc}"))
