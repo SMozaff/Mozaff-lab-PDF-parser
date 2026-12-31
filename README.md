@@ -50,3 +50,26 @@ The general package metadata remains compatible with its declared Python range;
 unlocked installs are not the validated build path. These locks reproduce
 dependency inputs, not bit-identical binaries: hosted OS images, system
 libraries, and build timestamps can still change.
+
+## Build validation gate
+
+The build workflow calls `.github/workflows/tests.yml` from the same revision
+and waits for both Ubuntu and Windows to pass before starting either packaging
+job. This applies to main pushes, relevant pull requests, and manual builds.
+The standalone tests workflow also runs on every pull request; repeated tests
+on build-triggering commits intentionally ensure the artifact-producing run
+has its own successful validation of that commit. Missing artifacts fail the
+upload step rather than silently producing a successful build.
+
+Run `python tests/release_gate.py` in the locked test environment to reproduce
+the gate locally. It runs the full suite with the committed reference PDFs
+regardless of any `OILAPP_SAMPLES` override, requires both golden and tracker
+regressions to pass, and fails unexpected skips, expected failures, collection
+skips or deselections. The only permitted skip is the optional actual
+LibreOffice round trip when LibreOffice is not installed. Existing parser
+fixtures and comparisons are unchanged.
+
+CI uploads build artifacts only; it does not publish a GitHub Release.
+Use artifacts from a successful gated run rather than older ungated builds.
+Repository-level branch protection or manual release publication permissions
+are separate from this workflow gate.
