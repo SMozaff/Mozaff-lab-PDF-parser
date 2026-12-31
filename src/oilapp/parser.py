@@ -2,7 +2,7 @@
 
 parse_file(path) returns (cases, flags_by_lab_id):
   cases: list of case dicts (see layout.parse_case)
-  flags: dict Lab ID -> sorted list of flag names
+  flags: dict Lab ID -> sorted unique flag names across all occurrences
 """
 import collections
 import re
@@ -96,12 +96,12 @@ def parse_file(path):
         f = set(_case_flags(c)) | set(_brand_flags(c)) | set(_section_flags(c))
         if seen[c["lab_id"]] > 1:
             f.add("DUPLICATE_LAB_ID_IN_FILE")
-        flags[c["lab_id"]] = sorted(f)
+        flags.setdefault(c["lab_id"], set()).update(f)
     unknown = [i + 1 for i, (k, _) in enumerate(page_kinds(path)) if k == "unknown"]
     if unknown:
-        flags.setdefault("__file__", []).append("UNKNOWN_PAGE")
+        flags.setdefault("__file__", set()).add("UNKNOWN_PAGE")
     dates = {c["report_date"][:7] for c in cases if c.get("report_date")}
     if len(dates) > 1:
-        for c in cases:
-            flags.setdefault(c["lab_id"], []).append("MULTI_DATE_FILE")
-    return cases, flags
+        for lab_id in seen:
+            flags[lab_id].add("MULTI_DATE_FILE")
+    return cases, {lab_id: sorted(names) for lab_id, names in flags.items()}

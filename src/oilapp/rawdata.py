@@ -90,7 +90,8 @@ def write_rawdata(path, cases, *, serial=None, archive_path=None, source_file=No
         guessed as False.
     flags_by_lab_id: optional {lab_id: [flag, ...]} as produced by
         parser.parse_file's flagging step, for the Flags sheet and the Cases
-        "Flags" column.
+        "Flags" column. Used for plain parser cases; a case carrying its own
+        _flags (including an empty list) takes precedence over this mapping.
     """
     flags_by_lab_id = flags_by_lab_id or {}
     known_ids = _existing_tracker_lab_ids(tracker_path) if tracker_path is not None else None
@@ -119,7 +120,9 @@ def write_rawdata(path, cases, *, serial=None, archive_path=None, source_file=No
                     extras[header] = v
                     if header not in extra_labels:
                         extra_labels.append(header)
-            flags = flags_by_lab_id.get(case.get("lab_id") or "") or flags_by_lab_id.get(rec["_lab_id"]) or []
+            flags = case["_flags"] if "_flags" in case else (
+                flags_by_lab_id.get(case.get("lab_id") or "")
+                or flags_by_lab_id.get(rec["_lab_id"]) or [])
             copies.setdefault(rec["_lab_id"], []).append((rec, extras, set(flags), source_, serial_))
 
     ws_cases.append(CASES_FIXED_COLUMNS + list(OIL_SAMPLES_HEADERS) + extra_labels)
