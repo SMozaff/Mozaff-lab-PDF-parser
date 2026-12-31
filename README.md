@@ -14,6 +14,22 @@ Status: implemented. The parser (`src/oilapp/parser.py`, `layout.py`), the Persi
 English and Farsi (menu **Language / زبان**, applies after restart). Excel output is always the same.
 Farsi text is in `src/oilapp/fa.py`; the bundled font is Yekan (`assets/fonts/Yekan.ttf`).
 
+## Concurrent tracker writes
+
+Only one importer can write to the same resolved tracker path at a time.
+An overlapping merge or new-tracker creation fails immediately; let the
+active operation finish, reload the tracker, and retry. The empty sibling
+`.TRACKER.xlsx.oilapp.lock` file is intentional: its OS lock is released when
+the operation/process exits, but the file remains so writers always lock
+the same object. Do not delete or rename it while an importer may be running.
+
+The importer also checks the original workbook's contents and Excel lock
+file immediately before replacement, refusing if an external change is
+detected. This is not an atomic compare-and-swap with Excel or other programs:
+do not edit a tracker concurrently outside the importer. Hard-link aliases,
+moving the file/sidecar during a merge, older importer versions and network
+filesystem locking semantics are not guaranteed by this safeguard.
+
 ## Reproducible dependency inputs (CI and local development)
 
 Official test/build environments are x86-64 Python 3.12: 3.12.16 on Linux,
