@@ -34,6 +34,7 @@ from openpyxl import load_workbook
 
 from .indexer import append_index_rows
 from .parser import parse_file
+from .layout import SampleAnchorError
 from .safeio import ReplacementDurabilityError, write_text_atomic
 
 _JALALI_DATE = re.compile(r"^(\d{4})/(\d{2})/(\d{2})$")
@@ -258,6 +259,8 @@ def organize(root: Path, now=None, progress=None) -> list:
             # A counter/index replacement may already be visible. Stop rather
             # than continue with stale in-memory index state or retry a write.
             raise
+        except SampleAnchorError as exc:
+            add(FileResult(src.name, "held", str(exc)))
         except Exception as exc:  # noqa: BLE001 - report per file, keep going
             add(FileResult(src.name, "error", f"{type(exc).__name__}: {exc}"))
 
