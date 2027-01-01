@@ -7,6 +7,8 @@ directly when simulating a reviewer's checkbox action.
 import copy
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -93,6 +95,97 @@ def _visible_lab_ids(tab):
     return [it.lab_id for it in tab._row_items]
 
 
+def test_search_and_sort_keep_checkbox_and_focus_on_the_correct_sample(tmp_path):
+    first = _item("9001", selected=True)
+    second = _item("2001", case_index=1, selected=False)
+    tab = _tab(tmp_path, [first, second])
+    tab.table.selectRow(0)
+
+    tab._sort_table(1)
+    assert _visible_lab_ids(tab) == ["9001", "2001"]
+    tab._sort_table(1)
+    assert _visible_lab_ids(tab) == ["2001", "9001"]
+    assert tab._selected_item() is first
+
+    tab.search.setText("2001")
+    assert _visible_lab_ids(tab) == ["2001"]
+    assert tab._selected_item() is None
+    tab.set_all_shown(True)
+    assert first.selected and second.selected
+    tab.search.clear()
+    assert _checkbox(tab, first).checkState() == Qt.Checked
+    assert _checkbox(tab, second).checkState() == Qt.Checked
+
+
+@pytest.mark.parametrize("width,height,orientation", [
+    (800, 600, Qt.Vertical),
+    (1280, 800, Qt.Horizontal),
+])
+def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, width, height, orientation):
+    import fitz
+
+    first = _item("12340001")
+    second = _item("12340002", sample_index=1)
+    first.archive_path = second.archive_path = "Archive/report.pdf"
+    second.page = 2
+    tab = _tab(tmp_path, [first, second])
+    archive = tab.root() / first.archive_path
+    archive.parent.mkdir()
+    with fitz.open() as pdf:
+        for lab in ("1234-0001", "1234-0002"):
+            pdf.new_page().insert_text((40, 40), lab)
+        pdf.save(archive)
+
+    try:
+        tab.resize(width, height)
+        tab.show()
+        tab.table.selectRow(0)
+        tab._inspect_pdf()
+        _app().processEvents()
+        assert tab.width() <= width and tab.height() <= height
+        assert tab.build_btn.isVisible() and tab.merge_btn.isVisible()
+        assert tab.samples_splitter.orientation() == orientation
+        assert tab.inspection.view.pageNavigator().currentPage() == 0
+        assert tab.inspection.view.searchModel().searchString() == "1234-0001"
+        assert tab.inspection.next.isEnabled()
+        tab.table.selectRow(1)
+        assert tab.inspection.view.pageNavigator().currentPage() == 1
+        assert not tab.inspection.next.isEnabled()
+        tab.inspection.previous.click()
+        assert tab.inspection.view.pageNavigator().currentPage() == 0
+        tab.reset_review()
+        assert tab.inspection.isHidden()
+        assert tab.inspection.view.document().pageCount() == 0
+    finally:
+        tab.close()
+
+
+def test_review_inspection_at_high_dpi():
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", f"{__file__}::test_review_inspection_follows_selection_and_fits_available_width"],
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_SCALE_FACTOR": "1.5"},
+        capture_output=True, text=True, timeout=45, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_progress_distinguishes_held_files_from_success(tmp_path):
+    from oilapp.progress import Event
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    _app()
+    dialog = ProgressDialog("Organize")
+    dialog._discard_cancelled_result = False
+    dialog._on_done = list
+    dialog.handle(Event("organize", "Checking first file", index=1, total=2))
+    assert dialog.progress.value() == 0
+    dialog.handle(Event("organize", "Moved", index=1, total=2, outcome="moved"))
+    dialog.handle(Event("organize", "Held", index=2, total=2, outcome="held"))
+    dialog._ok([])
+    assert dialog.progress.value() == dialog.progress.maximum() == 2
+    assert "held or skipped" in dialog.status.text()
+
+
 def _all_controls(tab):
     """Map item identity -> (model selected, checkbox state, checkable/enabled)."""
     result = {}
@@ -129,7 +222,11 @@ def _auto_close_progress_dialogs():
     from oilapp.ui.progress_dialog import ProgressDialog
 
     def tick():
+        from PySide6.QtWidgets import QMessageBox
+
         for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, QMessageBox) and widget.isVisible():
+                widget.button(QMessageBox.Yes).click()
             if isinstance(widget, ProgressDialog) and not widget._running and widget.isVisible():
                 widget.accept()
 
@@ -797,6 +894,7 @@ def test_p0_merge_failure_disables_retry_until_rebuilt(tmp_path, monkeypatch):
     from oilapp.ui.progress_dialog import ProgressDialog
 
     tab, out = _ready_tab(tmp_path)
+    monkeypatch.setattr(tab, "_confirm_merge", lambda *args: True)
     def run(dialog, fn, done, fail):
         assert not tab.merge_btn.isEnabled() and not tab.build_btn.isEnabled()
         assert not tab.new_output_btn.isEnabled()
@@ -807,3 +905,24 @@ def test_p0_merge_failure_disables_retry_until_rebuilt(tmp_path, monkeypatch):
     assert not tab.items and not tab.merge_btn.isEnabled()
     assert tab.build_btn.isEnabled() and tab.new_output_btn.isEnabled()
     assert out.read_bytes() == before
+
+
+def test_merge_confirmation_can_cancel_with_hidden_selection(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    tab, out = _ready_tab(tmp_path)
+    tab.search.setText("no visible samples")
+    before = out.read_bytes()
+
+    def cancel(dialog):
+        assert "1 hidden" in dialog.text()
+        assert str(out) in dialog.informativeText()
+        assert dialog.defaultButton() is dialog.button(QMessageBox.Cancel)
+        return QMessageBox.Cancel
+
+    monkeypatch.setattr(QMessageBox, "exec", cancel)
+    monkeypatch.setattr(ProgressDialog, "run", lambda *args, **kwargs: pytest.fail("Unexpected write"))
+    tab.merge()
+    assert out.read_bytes() == before
+    assert tab.merge_btn.isEnabled()

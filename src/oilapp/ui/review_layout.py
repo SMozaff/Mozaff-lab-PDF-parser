@@ -3,9 +3,16 @@ import base64
 import binascii
 import struct
 
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtWidgets import QDialog, QDockWidget, QMainWindow, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import QByteArray, QPointF, Qt
+from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
+from PySide6.QtPdfWidgets import QPdfView
+from PySide6.QtWidgets import (
+    QDialog, QDockWidget, QHBoxLayout, QLabel, QMainWindow, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget,
+)
 
+from oilapp.i18n import display_number, tr
+from oilapp.ui.localized import bind_dynamic, localized
 from oilapp.ui.widgets import ScaledImage
 
 STATE_VERSION = 1  # bump when the set of sections changes
@@ -159,6 +166,7 @@ class SectionArea(QMainWindow):
         if scroll:
             area = QScrollArea()
             area.setWidgetResizable(True)
+            area.setMinimumHeight(32)
             area.setWidget(content)
             content = area
         dock.setWidget(content)
@@ -211,6 +219,124 @@ class SectionArea(QMainWindow):
                 dock.setFloating(False)
                 self.addDockWidget(Qt.TopDockWidgetArea, dock)
                 dock.show()
+
+
+class SampleInspection(QWidget):
+    """Inspect the source while keeping the review table and selection available."""
+
+    def __init__(self):
+        super().__init__()
+        self._sample = None
+        self._path = None
+        self._message = None
+        self._document = QPdfDocument(self)
+        self._search = QPdfSearchModel(self)
+        self._search.setDocument(self._document)
+        self.view = QPdfView(self)
+        self.view.setMinimumHeight(48)
+        self.view.setDocument(self._document)
+        self.view.setSearchModel(self._search)
+        self.view.setZoomMode(QPdfView.ZoomMode.FitInView)
+        self.view.pageNavigator().currentPageChanged.connect(self._update_page)
+        self.page_label = QLabel()
+        self.source = QLabel()
+        self.source.setTextFormat(Qt.PlainText)
+        self.source.setWordWrap(True)
+        bind_dynamic(self.page_label, "setText", self._page_text)
+        bind_dynamic(self.source, "setText", self._source_text)
+        self.previous = localized(QPushButton(), "Previous page")
+        self.next = localized(QPushButton(), "Next page")
+        self.previous.clicked.connect(lambda: self._move(-1))
+        self.next.clicked.connect(lambda: self._move(1))
+        smaller = localized(QPushButton("−"), "Zoom out", setter="setAccessibleName")
+        larger = localized(QPushButton("+"), "Zoom in", setter="setAccessibleName")
+        smaller.clicked.connect(lambda: self._zoom(0.8))
+        larger.clicked.connect(lambda: self._zoom(1.25))
+        fit = localized(QPushButton(), "Fit page")
+        fit.clicked.connect(lambda: self.view.setZoomMode(QPdfView.ZoomMode.FitInView))
+        self.detached = localized(QPushButton(), "Open separately")
+        close = localized(QPushButton(), "Close")
+        close.clicked.connect(self._close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.source)
+        for controls in ((self.previous, self.page_label, self.next),
+                         (smaller, larger, fit, self.detached, close)):
+            row = QHBoxLayout()
+            for widget in controls:
+                row.addWidget(widget)
+            layout.addLayout(row)
+        layout.addWidget(self.view, 1)
+        self.clear()
+
+    def _source_text(self):
+        if self._message:
+            return tr(self._message)
+        if self._sample:
+            return tr("{lab} · {file}").format(lab=self._sample[0], file=self._path.name)
+        return tr("Select a row first.")
+
+    def _page_text(self):
+        count = self._document.pageCount()
+        page = self.view.pageNavigator().currentPage()
+        return tr("Page {page} of {total}").format(page=display_number(page + 1), total=display_number(count)) if count else ""
+
+    def _update_page(self):
+        count = self._document.pageCount()
+        page = self.view.pageNavigator().currentPage()
+        self.previous.setEnabled(count > 0 and page > 0)
+        self.next.setEnabled(count > 0 and page + 1 < count)
+        self.page_label.setText(self._page_text())
+
+    def _jump(self, page):
+        self.view.pageNavigator().jump(page, QPointF(), self.view.zoomFactor())
+
+    def _move(self, offset):
+        page = self.view.pageNavigator().currentPage() + offset
+        if 0 <= page < self._document.pageCount():
+            self._jump(page)
+
+    def _zoom(self, factor):
+        self.view.setZoomFactor(min(4.0, max(0.25, self.view.zoomFactor() * factor)))
+        self.view.setZoomMode(QPdfView.ZoomMode.Custom)
+
+    def _close(self):
+        self.clear()
+        self.hide()
+
+    def clear(self):
+        self._sample = self._path = self._message = None
+        self._search.setSearchString("")
+        self._document.close()
+        self.source.setText(self._source_text())
+        self._update_page()
+
+    def inspect(self, root, item):
+        path = (root / item.archive_path).resolve()
+        key = (item.lab_id, path, item.page)
+        if key == self._sample:
+            return
+        self._message = None
+        if path != self._path:
+            self._document.close()
+            if (not path.is_relative_to(root.resolve()) or not path.is_file()
+                    or self._document.load(str(path)) != QPdfDocument.Error.None_):
+                self.clear()
+                self._message = "Cannot open the archived PDF. Check that the file exists and is readable."
+                self.source.setText(self._source_text())
+                return
+            self._path = path
+        self._sample = key
+        if 1 <= item.page <= self._document.pageCount():
+            lab = item.lab_id
+            page_text = self._document.getAllText(item.page - 1).text()
+            hyphenated = f"{lab[:4]}-{lab[4:]}" if len(lab) == 8 else lab
+            self._search.setSearchString(hyphenated if hyphenated in page_text else lab)
+            self._jump(item.page - 1)
+        else:
+            self._search.setSearchString("")
+            self._message = "The sample page is missing. Rebuild the review from the archived PDF."
+        self.source.setText(self._source_text())
+        self._update_page()
 
 
 class PdfWindow(QDialog):
