@@ -147,7 +147,11 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
         tab.table.selectRow(0)
         tab._inspect_pdf()
         app.processEvents()
-        assert tab.width() <= width and tab.height() <= height
+        assert tab.width() <= width and tab.height() <= height, {
+            "window": tab.size().toTuple(), "minimum": tab.minimumSizeHint().toTuple(),
+            "docks": {dock.objectName(): dock.minimumSizeHint().toTuple() for dock in tab.sections.docks},
+            "splitter": tab.samples_splitter.minimumSizeHint().toTuple(),
+        }
         assert tab.build_btn.isVisible() and tab.merge_btn.isVisible()
         assert tab.samples_splitter.orientation() == orientation
         assert tab.inspection.view.pageNavigator().currentPage() == 0

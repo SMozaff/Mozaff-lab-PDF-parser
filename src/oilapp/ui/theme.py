@@ -86,7 +86,7 @@ QCheckBox::indicator:checked {{ background: {PRIMARY}; border: 1.5px solid {PRIM
 /* Section tabs: folder-style, the selected one joins its page. */
 QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 0 10px 10px 10px; top: -1px;
     background: {BACKGROUND}; }}
-QTabBar::tab {{
+QTabWidget#sections > QTabBar::tab {{
     background: #E3ECFA;
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
@@ -99,8 +99,8 @@ QTabBar::tab {{
     min-width: 160px;
     font-weight: 600;
 }}
-QTabBar::tab:hover:!selected {{ background: #D5E5FB; }}
-QTabBar::tab:selected {{
+QTabWidget#sections > QTabBar::tab:hover:!selected {{ background: #D5E5FB; }}
+QTabWidget#sections > QTabBar::tab:selected {{
     background: {BACKGROUND};
     color: {PRIMARY};
     border-top: 3px solid {PRIMARY};
