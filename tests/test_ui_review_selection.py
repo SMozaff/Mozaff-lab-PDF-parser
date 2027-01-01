@@ -118,11 +118,13 @@ def test_search_and_sort_keep_checkbox_and_focus_on_the_correct_sample(tmp_path)
 
 
 @pytest.mark.parametrize("width,height,orientation", [
-    (800, 600, Qt.Vertical),
+    (720, 700, Qt.Vertical),
+    (800, 600, Qt.Horizontal),
     (1280, 800, Qt.Horizontal),
 ])
 def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, width, height, orientation):
     import fitz
+    from oilapp.ui.theme import QSS
 
     first = _item("12340001")
     second = _item("12340002", sample_index=1)
@@ -136,12 +138,15 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
             pdf.new_page().insert_text((40, 40), lab)
         pdf.save(archive)
 
+    app = _app()
+    previous_style = app.styleSheet()
     try:
+        app.setStyleSheet(QSS)
         tab.resize(width, height)
         tab.show()
         tab.table.selectRow(0)
         tab._inspect_pdf()
-        _app().processEvents()
+        app.processEvents()
         assert tab.width() <= width and tab.height() <= height
         assert tab.build_btn.isVisible() and tab.merge_btn.isVisible()
         assert tab.samples_splitter.orientation() == orientation
@@ -158,6 +163,7 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
         assert tab.inspection.view.document().pageCount() == 0
     finally:
         tab.close()
+        app.setStyleSheet(previous_style)
 
 
 def test_review_inspection_at_high_dpi():

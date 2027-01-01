@@ -342,9 +342,6 @@ class ReviewTab(QWidget):
             top.addWidget(w)
         top.addStretch(1)
         tools = QHBoxLayout()
-        guide_btn = localized(QPushButton(), "Flag guide (F1)")
-        guide_btn.setProperty("secondary", True)
-        guide_btn.clicked.connect(lambda: FlagGuideDialog(self.window()).exec())
         for w in (select_all, select_none, edit_btn, text_btn):
             tools.addWidget(w)
         tools.addStretch(1)
@@ -370,7 +367,7 @@ class ReviewTab(QWidget):
         self._status_heading = ""
         self._status_detail = ""
         bind_dynamic(self.workflow_status, "setText", lambda: "\n".join(
-            part for part in (tr(self._status_heading), self._status_detail) if part))
+            part for part in (tr(self._status_heading) if self._status_heading else "", self._status_detail) if part))
         self.workflow_status.hide()
 
         guide = _step_label(
@@ -423,12 +420,14 @@ class ReviewTab(QWidget):
         lower_lay.addWidget(self.result)
 
         self.sections = SectionArea()
-        localized(self.sections.add_section("guide", "", guide), "Instructions", setter="setWindowTitle")
+        guide_dock = localized(self.sections.add_section("guide", "", guide), "Instructions", setter="setWindowTitle")
         localized(self.sections.add_section("output", "", output), "Output file", setter="setWindowTitle")
         localized(self.sections.add_section("actions", "", actions), "Tools", setter="setWindowTitle")
         localized(self.sections.add_section("table", "", samples, scroll=False), "Samples", setter="setWindowTitle")
-        localized(self.sections.add_section("log", "", lower), "Merge and log", setter="setWindowTitle")
-        self.sections.set_default([45, 55, 105, 500, 90])
+        log_dock = localized(self.sections.add_section("log", "", lower), "Merge and log", setter="setWindowTitle")
+        self.sections.tabifyDockWidget(guide_dock, log_dock)
+        log_dock.raise_()
+        self.sections.set_default([75, 55, 105, 500, 75])
 
         # hidden sections are brought back from this menu
         menu = QMenu(self)
@@ -443,7 +442,6 @@ class ReviewTab(QWidget):
         bar.addWidget(build)
         bar.addWidget(merge_btn)
         bar.addStretch(1)
-        bar.addWidget(guide_btn)
         bar.addWidget(sections_btn)
         bar.addWidget(reset_btn)
 
@@ -798,7 +796,7 @@ class ReviewTab(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.samples_splitter.setOrientation(Qt.Vertical if event.size().width() < 1000 else Qt.Horizontal)
+        self.samples_splitter.setOrientation(Qt.Vertical if event.size().width() < 760 else Qt.Horizontal)
 
     def _inspect_pdf(self):
         if not self._busy and self._selected_item() is not None:
@@ -1008,6 +1006,8 @@ class ReviewTab(QWidget):
                              QMessageBox.Yes | QMessageBox.Cancel, self)
         dialog.setTextFormat(Qt.PlainText)
         dialog.setInformativeText(tr("Output file:") + "\n" + str(tracker))
+        dialog.button(QMessageBox.Yes).setText(tr("Merge"))
+        dialog.button(QMessageBox.Cancel).setText(tr("Cancel"))
         dialog.setDefaultButton(QMessageBox.Cancel)
         return dialog.exec() == QMessageBox.Yes
 

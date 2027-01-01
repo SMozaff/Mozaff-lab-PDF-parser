@@ -72,6 +72,7 @@ FA = {
     "Merge finished. Build a fresh review before making another merge.":
         "ادغام پایان یافت. پیش از ادغام دوباره، بازبینی تازه‌ای بسازید.",
     "Confirm tracker merge": "تأیید ادغام در فایل خروجی",
+    "Merge": "ادغام",
     "{total} samples will be submitted ({hidden} hidden by the current filter). "
     "{skipped} checked samples are excluded by the duplicate rules.":
         "{total} نمونه برای ادغام ارسال می‌شود ({hidden} نمونه با فیلتر جاری پنهان است). "
