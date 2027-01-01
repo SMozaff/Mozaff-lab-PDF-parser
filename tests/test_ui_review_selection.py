@@ -159,9 +159,12 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
         assert tab.build_btn.isVisible() and tab.merge_btn.isVisible()
         assert tab.samples_splitter.orientation() == orientation
         assert tab.inspection.view.height() >= 100
+        assert tab.inspection.controls_layout.rowCount() == 2
+        assert tab.inspection.rect().contains(tab.inspection.page_label.geometry())
+        assert not tab.inspection.page_label.geometry().intersects(tab.inspection.source.geometry())
         # Controls must fit their own allocated layout, not merely remain
         # nominally visible while clipped or overlaid by the next section.
-        for controls in (tab.layout().itemAt(0).layout(), tab.inspection.layout().itemAt(1).layout()):
+        for controls in (tab.layout().itemAt(0).layout(), tab.inspection.controls_layout):
             visible = [controls.itemAt(i) for i in range(controls.count())
                        if controls.itemAt(i).widget() is not None and not controls.itemAt(i).isEmpty()]
             for i, item in enumerate(visible):
@@ -205,8 +208,8 @@ def test_main_window_and_inspection_fit_in_both_languages(tmp_path, monkeypatch,
         assert window.width() <= 800 and window.height() <= 600
         assert window.review.table.isVisible()
         assert window.review.inspection.view.height() >= 100
-        controls = window.review.inspection.layout().itemAt(1).layout()
-        assert controls.geometry().height() >= controls.heightForWidth(controls.geometry().width())
+        controls = window.review.inspection.controls_layout
+        assert controls.geometry().height() >= max(controls.minimumSize().height(), controls.heightForWidth(controls.geometry().width()))
         for i in range(controls.count()):
             item = controls.itemAt(i)
             if not item.isEmpty():

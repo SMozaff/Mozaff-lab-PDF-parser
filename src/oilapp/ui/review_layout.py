@@ -3,17 +3,17 @@ import base64
 import binascii
 import struct
 
-from PySide6.QtCore import QByteArray, QPointF, Qt
+from PySide6.QtCore import QByteArray, QPointF, QSize, Qt
 from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
-    QDialog, QDockWidget, QLabel, QMainWindow, QToolButton,
+    QDialog, QDockWidget, QGridLayout, QHBoxLayout, QLabel, QMainWindow, QToolButton,
     QScrollArea, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
 )
 
 from oilapp.i18n import display_number, tr
 from oilapp.ui.localized import bind_dynamic, localized
-from oilapp.ui.widgets import ScaledImage, WrappingLayout
+from oilapp.ui.widgets import ScaledImage
 
 STATE_VERSION = 1  # bump when the set of sections changes
 
@@ -221,6 +221,20 @@ class SectionArea(QMainWindow):
                 dock.show()
 
 
+class InspectionToolButton(QToolButton):
+    """Keep a single glyph at its font's natural size, not native toolbar width."""
+
+    def sizeHint(self):
+        metrics = self.fontMetrics()
+        # Match the themed border/padding while allowing wider fallback glyphs
+        # and larger fonts. No text is abbreviated or clipped.
+        return QSize(max(32, metrics.horizontalAdvance(self.text()) + 12),
+                     max(32, metrics.height() + 12))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+
 class SampleInspection(QWidget):
     """Inspect the source while keeping the review table and selection available."""
 
@@ -258,11 +272,21 @@ class SampleInspection(QWidget):
         close = self._tool("×", "Close")
         close.clicked.connect(self._close)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.source)
-        row = WrappingLayout()
-        for widget in (self.previous, self.page_label, self.next, smaller, larger, fit, self.detached, close):
-            row.addWidget(widget)
-        layout.addLayout(row)
+        self.page_label.setWordWrap(True)
+        header = QHBoxLayout()
+        header.addWidget(self.source, 1)
+        header.addWidget(self.page_label)
+        layout.addLayout(header)
+        # The inspector is a narrow splitter pane even on a wide window.
+        # Keep its single-glyph tools in two predictable rows rather than a
+        # width-dependent layout whose height Qt may under-allocate in docks.
+        controls = self.controls_layout = QGridLayout()
+        controls.setSpacing(4)
+        for column, widget in enumerate((self.previous, self.next, smaller, larger, fit)):
+            controls.addWidget(widget, 0, column)
+        controls.addWidget(self.detached, 1, 0)
+        controls.addWidget(close, 1, 1)
+        layout.addLayout(controls)
         self.comparison = QTableWidget(0, 4)
         self.comparison.setMinimumHeight(48)
         self.comparison.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -277,8 +301,8 @@ class SampleInspection(QWidget):
         compare.toggled.connect(self.comparison.setVisible)
         self.undo = self._tool("↶", "Undo case corrections")
         self.undo.setEnabled(False)
-        row.addWidget(compare)
-        row.addWidget(self.undo)
+        controls.addWidget(compare, 1, 2)
+        controls.addWidget(self.undo, 1, 3)
 
         layout.addWidget(self.view, 1)
         layout.addWidget(self.comparison, 1)
@@ -286,7 +310,7 @@ class SampleInspection(QWidget):
 
     @staticmethod
     def _tool(symbol, label):
-        button = QToolButton()
+        button = InspectionToolButton()
         button.setObjectName("inspectionTool")
         button.setToolButtonStyle(Qt.ToolButtonTextOnly)
         button.setText(symbol)
