@@ -109,6 +109,15 @@ QTabWidget#sections > QTabBar::tab:selected {{
 
 QToolButton#fold {{ background: #EAF3FF; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 6px 10px; font-weight: 600; text-align: left; }}
+/* Single-glyph inspection controls: avoid platform toolbar padding that
+   makes the panel need four rows at 150% scaling on Windows. */
+QToolButton#inspectionTool {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 5px;
+    padding: 3px; min-width: 24px; min-height: 24px;
+}}
+QToolButton#inspectionTool:hover, QToolButton#inspectionTool:checked {{ background: #EAF3FF; }}
+QToolButton#inspectionTool:focus {{ border-color: {PRIMARY}; }}
+QToolButton#inspectionTool:disabled {{ color: {TEXT_SECONDARY}; }}
 QSplitter::handle:vertical {{ height: 7px; }}
 QSplitter::handle:horizontal {{ width: 7px; }}
 

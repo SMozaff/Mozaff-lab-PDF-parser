@@ -233,7 +233,7 @@ class SampleInspection(QWidget):
         self._search = QPdfSearchModel(self)
         self._search.setDocument(self._document)
         self.view = QPdfView(self)
-        self.view.setMinimumHeight(48)
+        self.view.setMinimumHeight(100)
         self.view.setDocument(self._document)
         self.view.setSearchModel(self._search)
         self.view.setZoomMode(QPdfView.ZoomMode.FitInView)
@@ -287,6 +287,8 @@ class SampleInspection(QWidget):
     @staticmethod
     def _tool(symbol, label):
         button = QToolButton()
+        button.setObjectName("inspectionTool")
+        button.setToolButtonStyle(Qt.ToolButtonTextOnly)
         button.setText(symbol)
         localized(button, label, setter="setToolTip")
         return localized(button, label, setter="setAccessibleName")

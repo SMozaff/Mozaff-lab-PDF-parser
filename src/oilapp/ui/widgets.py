@@ -41,6 +41,10 @@ class WrappingLayout(QLayout):
     def heightForWidth(self, width):
         return self._arrange(QRect(0, 0, width, 0), test=True)
 
+    def minimumHeightForWidth(self, width):
+        # A wrapped row must not be compressed below its actual content height.
+        return self.heightForWidth(width)
+
     def minimumSize(self):
         size = QSize(0, 0)
         for item in self._items:

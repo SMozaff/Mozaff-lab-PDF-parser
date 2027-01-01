@@ -158,6 +158,7 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
         }
         assert tab.build_btn.isVisible() and tab.merge_btn.isVisible()
         assert tab.samples_splitter.orientation() == orientation
+        assert tab.inspection.view.height() >= 100
         # Controls must fit their own allocated layout, not merely remain
         # nominally visible while clipped or overlaid by the next section.
         for controls in (tab.layout().itemAt(0).layout(), tab.inspection.layout().itemAt(1).layout()):
@@ -204,6 +205,12 @@ def test_main_window_and_inspection_fit_in_both_languages(tmp_path, monkeypatch,
         assert window.width() <= 800 and window.height() <= 600
         assert window.review.table.isVisible()
         assert window.review.inspection.view.height() >= 100
+        controls = window.review.inspection.layout().itemAt(1).layout()
+        assert controls.geometry().height() >= controls.heightForWidth(controls.geometry().width())
+        for i in range(controls.count()):
+            item = controls.itemAt(i)
+            if not item.isEmpty():
+                assert controls.geometry().contains(item.geometry())
         assert window.review.build_btn.isVisible() and window.review.merge_btn.isVisible()
     finally:
         window.hide()
