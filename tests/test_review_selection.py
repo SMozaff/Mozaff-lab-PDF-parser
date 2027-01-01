@@ -256,3 +256,32 @@ def test_selected_existing_rows_keep_fill_and_history_policies(tmp_path):
     assert after_log == before_log
     assert [h for _, _, rep in reports for h in rep.history_skipped] == ["12340002"]
     assert sum(rep.import_log_rows for _, _, rep in reports) == 0
+
+
+def test_case_correction_on_unchecked_sibling_applies_without_selecting_it(tmp_path):
+    case = _case()
+    out = derive_blank_template(TRACKER, tmp_path / "case-correction.xlsx")
+    items = build_items([case], tracker_path=out)
+    current, history = items
+    history.overrides["device_name"] = "Sibling correction"
+    _merge(out, items, [case], tmp_path)
+    oil, log = _oil_and_log(out)
+    assert [r["Lab ID"] for r in oil] == [current.lab_id]
+    assert [r["Lab ID"] for r in log] == [current.lab_id]
+    assert oil[0]["Equipment description"].startswith("Sibling correction")
+
+
+def test_case_correction_conflict_refused_before_backup_or_write(tmp_path):
+    import pytest
+
+    case = _case()
+    out = derive_blank_template(TRACKER, tmp_path / "conflict.xlsx")
+    items = build_items([case], tracker_path=out)
+    items[0].overrides["device_name"] = "First"
+    items[1].overrides["device_name"] = "Second"
+    before = out.read_bytes()
+    for order in (items, list(reversed(items))):
+        with pytest.raises(ValueError, match="Conflicting corrections"):
+            _merge(out, order, [case], tmp_path)
+        assert out.read_bytes() == before
+        assert not (tmp_path / "Backups").exists()

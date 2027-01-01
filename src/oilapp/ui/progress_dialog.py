@@ -102,9 +102,10 @@ class ProgressDialog(QDialog):
         lay.addLayout(buttons)
 
     # --- running a job -------------------------------------------------
-    def run(self, fn, on_done, on_fail):
+    def run(self, fn, on_done, on_fail, *, discard_cancelled_result=False):
         """fn(emit) runs in a worker thread. Blocks (modal) until it finishes."""
         self._on_done, self._on_fail = on_done, on_fail
+        self._discard_cancelled_result = discard_cancelled_result
         self._running = True
         self.matrix_state.reset()
         self._worker = _Worker(fn)
@@ -118,6 +119,9 @@ class ProgressDialog(QDialog):
         return result
 
     def _ok(self, result):
+        if self._discard_cancelled_result and self._worker.cancel_requested:
+            self._stopped()
+            return
         self._finish(tr("Finished."), done=True)
         extra = self._on_done(result)
         if isinstance(extra, list):

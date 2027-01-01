@@ -310,4 +310,9 @@ FA = {
     "Choose a different file name; an existing file will not be overwritten.": "نام دیگری انتخاب کنید؛ فایل موجود بازنویسی نمی‌شود.",
     "Check the file and the technical details before retrying.": "پیش از تلاش دوباره فایل و جزئیات فنی را بررسی کنید.",
     "Could not save the language preference.": "ذخیرهٔ زبان انتخاب‌شده ممکن نبود.",
+    "Conflicting corrections for {field} in case {case}. Correct the field before merging.": "اصلاحات متناقض برای «{field}» در گزارش {case}. پیش از ادغام، این فیلد را اصلاح کنید.",
+    "Correction fields not present in case {case}: {fields}": "فیلدهای اصلاحی در گزارش {case} وجود ندارند: {fields}",
+    "Conflicting corrections": "اصلاحات متناقض",
+    "Replace all conflicting corrections for {field} in this case with {value}?": "همهٔ اصلاحات متناقض فیلد «{field}» در این گزارش با {value} جایگزین شوند؟",
+    "Build a current review and select eligible samples before merging.": "پیش از ادغام، فهرست بازبینی به‌روز را بسازید و نمونه‌های قابل ادغام را انتخاب کنید.",
 }
