@@ -7,13 +7,13 @@ from PySide6.QtCore import QByteArray, QPointF, Qt
 from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
-    QDialog, QDockWidget, QHBoxLayout, QLabel, QMainWindow, QToolButton,
+    QDialog, QDockWidget, QLabel, QMainWindow, QToolButton,
     QScrollArea, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
 )
 
 from oilapp.i18n import display_number, tr
 from oilapp.ui.localized import bind_dynamic, localized
-from oilapp.ui.widgets import ScaledImage
+from oilapp.ui.widgets import ScaledImage, WrappingLayout
 
 STATE_VERSION = 1  # bump when the set of sections changes
 
@@ -259,7 +259,7 @@ class SampleInspection(QWidget):
         close.clicked.connect(self._close)
         layout = QVBoxLayout(self)
         layout.addWidget(self.source)
-        row = QHBoxLayout()
+        row = WrappingLayout()
         for widget in (self.previous, self.page_label, self.next, smaller, larger, fit, self.detached, close):
             row.addWidget(widget)
         layout.addLayout(row)

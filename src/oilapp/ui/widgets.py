@@ -1,10 +1,78 @@
 """Small reusable widgets: foldable text, scaling image, flag guide dialog."""
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QTextCursor
 from oilapp.i18n import tr
 from PySide6.QtWidgets import (
-    QDialog, QLabel, QLineEdit, QPushButton, QSizePolicy, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
+    QDialog, QLabel, QLayout, QLineEdit, QPushButton, QSizePolicy, QStyle, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
+
+
+class WrappingLayout(QLayout):
+    """Keep controls at their natural size, wrapping when space is limited.
+
+    Unlike a horizontal box, the sum of all control widths is not a minimum
+    window width. Qt can therefore resize down before the layout reflows.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._items = []
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(6)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index):
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._arrange(QRect(0, 0, width, 0), test=True)
+
+    def minimumSize(self):
+        size = QSize(0, 0)
+        for item in self._items:
+            if not item.isEmpty():
+                size = size.expandedTo(item.minimumSize())
+        return size
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._arrange(rect)
+
+    def _arrange(self, rect, test=False):
+        x, y, row_height = rect.x(), rect.y(), 0
+        end = rect.x() + rect.width()
+        spacing = self.spacing()
+        parent = self.parentWidget()
+        direction = parent.layoutDirection() if parent else Qt.LeftToRight
+        for item in self._items:
+            if item.isEmpty():
+                continue
+            hint = item.sizeHint().expandedTo(item.minimumSize())
+            if x > rect.x() and x + hint.width() > end:
+                x, y, row_height = rect.x(), y + row_height + spacing, 0
+            if not test:
+                geometry = QRect(x, y, hint.width(), hint.height())
+                item.setGeometry(QStyle.visualRect(direction, rect, geometry))
+            x += hint.width() + spacing
+            row_height = max(row_height, hint.height())
+        return y + row_height - rect.y()
 
 
 class PlainLog(QTextEdit):

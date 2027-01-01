@@ -117,12 +117,16 @@ def test_search_and_sort_keep_checkbox_and_focus_on_the_correct_sample(tmp_path)
     assert _checkbox(tab, second).checkState() == Qt.Checked
 
 
-@pytest.mark.parametrize("width,height,orientation", [
-    (720, 700, Qt.Vertical),
-    (800, 600, Qt.Horizontal),
-    (1280, 800, Qt.Horizontal),
+@pytest.mark.parametrize("width,height,orientation,wide_text", [
+    (720, 700, Qt.Vertical, False),
+    (800, 600, Qt.Horizontal, False),
+    (1280, 800, Qt.Horizontal, False),
+    # Wider translated/platform font metrics must reflow rather than dictate
+    # the minimum width of the entire window.
+    (720, 700, Qt.Vertical, True),
+    (800, 600, Qt.Horizontal, True),
 ])
-def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, width, height, orientation):
+def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, width, height, orientation, wide_text):
     import fitz
     from oilapp.ui.theme import QSS
 
@@ -141,7 +145,7 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
     app = _app()
     previous_style = app.styleSheet()
     try:
-        app.setStyleSheet(QSS)
+        app.setStyleSheet(QSS.replace('14px', '22px') if wide_text else QSS)
         tab.resize(width, height)
         tab.show()
         tab.table.selectRow(0)
@@ -154,6 +158,15 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
         }
         assert tab.build_btn.isVisible() and tab.merge_btn.isVisible()
         assert tab.samples_splitter.orientation() == orientation
+        # Controls must fit their own allocated layout, not merely remain
+        # nominally visible while clipped or overlaid by the next section.
+        for controls in (tab.layout().itemAt(0).layout(), tab.inspection.layout().itemAt(1).layout()):
+            visible = [controls.itemAt(i) for i in range(controls.count())
+                       if controls.itemAt(i).widget() is not None and not controls.itemAt(i).isEmpty()]
+            for i, item in enumerate(visible):
+                assert controls.geometry().contains(item.geometry())
+                assert item.geometry().width() >= item.minimumSize().width()
+                assert all(not item.geometry().intersects(other.geometry()) for other in visible[i + 1:])
         assert tab.inspection.view.pageNavigator().currentPage() == 0
         assert tab.inspection.view.searchModel().searchString() == "1234-0001"
         assert tab.inspection.next.isEnabled()

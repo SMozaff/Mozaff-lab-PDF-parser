@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
 from oilapp.flag_guide import describe, explain_file
 from oilapp.i18n import LANGUAGES, language, read_settings, save_setting, set_language, display_number, tr, startup_language, explain_error
 from oilapp.ui.localized import bind_dynamic, localized, retranslate_tree
-from oilapp.ui.widgets import FlagGuideDialog, Foldable, PlainLog, ScaledImage
+from oilapp.ui.widgets import FlagGuideDialog, Foldable, PlainLog, ScaledImage, WrappingLayout
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
@@ -437,10 +437,9 @@ class ReviewTab(QWidget):
         reset_btn = localized(QPushButton(), "Reset layout")
         reset_btn.clicked.connect(self.reset_layout)
         self.reset_btn = reset_btn
-        bar = QHBoxLayout()
+        bar = WrappingLayout()
         bar.addWidget(build)
         bar.addWidget(merge_btn)
-        bar.addStretch(1)
         bar.addWidget(sections_btn)
         bar.addWidget(reset_btn)
 
