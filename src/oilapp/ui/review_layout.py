@@ -7,7 +7,7 @@ from PySide6.QtCore import QByteArray, QPointF, Qt
 from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
-    QDialog, QDockWidget, QHBoxLayout, QLabel, QMainWindow, QPushButton,
+    QDialog, QDockWidget, QHBoxLayout, QLabel, QMainWindow, QToolButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -244,29 +244,34 @@ class SampleInspection(QWidget):
         self.source.setWordWrap(True)
         bind_dynamic(self.page_label, "setText", self._page_text)
         bind_dynamic(self.source, "setText", self._source_text)
-        self.previous = localized(QPushButton(), "Previous page")
-        self.next = localized(QPushButton(), "Next page")
+        self.previous = self._tool("‹", "Previous page")
+        self.next = self._tool("›", "Next page")
         self.previous.clicked.connect(lambda: self._move(-1))
         self.next.clicked.connect(lambda: self._move(1))
-        smaller = localized(QPushButton("−"), "Zoom out", setter="setAccessibleName")
-        larger = localized(QPushButton("+"), "Zoom in", setter="setAccessibleName")
+        smaller = self._tool("−", "Zoom out")
+        larger = self._tool("+", "Zoom in")
         smaller.clicked.connect(lambda: self._zoom(0.8))
         larger.clicked.connect(lambda: self._zoom(1.25))
-        fit = localized(QPushButton(), "Fit page")
+        fit = self._tool("⛶", "Fit page")
         fit.clicked.connect(lambda: self.view.setZoomMode(QPdfView.ZoomMode.FitInView))
-        self.detached = localized(QPushButton(), "Open separately")
-        close = localized(QPushButton(), "Close")
+        self.detached = self._tool("↗", "Open separately")
+        close = self._tool("×", "Close")
         close.clicked.connect(self._close)
         layout = QVBoxLayout(self)
         layout.addWidget(self.source)
-        for controls in ((self.previous, self.page_label, self.next),
-                         (smaller, larger, fit, self.detached, close)):
-            row = QHBoxLayout()
-            for widget in controls:
-                row.addWidget(widget)
-            layout.addLayout(row)
+        row = QHBoxLayout()
+        for widget in (self.previous, self.page_label, self.next, smaller, larger, fit, self.detached, close):
+            row.addWidget(widget)
+        layout.addLayout(row)
         layout.addWidget(self.view, 1)
         self.clear()
+
+    @staticmethod
+    def _tool(symbol, label):
+        button = QToolButton()
+        button.setText(symbol)
+        localized(button, label, setter="setToolTip")
+        return localized(button, label, setter="setAccessibleName")
 
     def _source_text(self):
         if self._message:

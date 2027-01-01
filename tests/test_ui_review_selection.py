@@ -166,9 +166,44 @@ def test_review_inspection_follows_selection_and_fits_available_width(tmp_path, 
         app.setStyleSheet(previous_style)
 
 
+@pytest.mark.parametrize("code", ["en", "fa"])
+def test_main_window_and_inspection_fit_in_both_languages(tmp_path, monkeypatch, code):
+    from oilapp.i18n import language, set_language
+    from oilapp.ui import main_window, theme
+
+    monkeypatch.chdir(tmp_path)
+    app = _app()
+    previous_language = language()
+    previous_style, previous_font, previous_direction = app.styleSheet(), app.font(), app.layoutDirection()
+    set_language(code)
+    theme.apply(app, code)
+    window = main_window.MainWindow()
+    try:
+        window.tabs.setCurrentIndex(1)
+        window.resize(800, 600)
+        window.show()
+        window.review.inspection.show()
+        app.processEvents()
+        assert window.width() <= 800 and window.height() <= 600
+        assert window.review.table.isVisible()
+        assert window.review.inspection.view.height() >= 100
+        assert window.review.build_btn.isVisible() and window.review.merge_btn.isVisible()
+    finally:
+        window.hide()
+        window.deleteLater()
+        app.processEvents()
+        set_language(previous_language)
+        theme.apply(app, previous_language)
+        app.setStyleSheet(previous_style)
+        app.setFont(previous_font)
+        app.setLayoutDirection(previous_direction)
+
+
 def test_review_inspection_at_high_dpi():
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", f"{__file__}::test_review_inspection_follows_selection_and_fits_available_width"],
+        [sys.executable, "-m", "pytest", "-q",
+         f"{__file__}::test_review_inspection_follows_selection_and_fits_available_width",
+         f"{__file__}::test_main_window_and_inspection_fit_in_both_languages"],
         env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_SCALE_FACTOR": "1.5"},
         capture_output=True, text=True, timeout=45, check=False,
     )

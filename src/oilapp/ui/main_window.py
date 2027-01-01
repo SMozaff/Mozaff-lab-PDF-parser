@@ -108,13 +108,6 @@ def _step_label(number: str, title: str, body: str, *, expanded=True) -> Foldabl
     return fold
 
 
-def _intro_fold(title, body):
-    fold = Foldable("", "", expanded=False)
-    localized(fold.button, title)
-    localized(fold.body, body)
-    return fold
-
-
 def merge_summary(reports, items, exclude_duplicates) -> list:
     """Plain-language account of what was not written, and why."""
     lines = []
@@ -423,11 +416,12 @@ class ReviewTab(QWidget):
         guide_dock = localized(self.sections.add_section("guide", "", guide), "Instructions", setter="setWindowTitle")
         localized(self.sections.add_section("output", "", output), "Output file", setter="setWindowTitle")
         localized(self.sections.add_section("actions", "", actions), "Tools", setter="setWindowTitle")
-        localized(self.sections.add_section("table", "", samples, scroll=False), "Samples", setter="setWindowTitle")
+        samples_dock = localized(self.sections.add_section("table", "", samples, scroll=False), "Samples", setter="setWindowTitle")
         log_dock = localized(self.sections.add_section("log", "", lower), "Merge and log", setter="setWindowTitle")
-        self.sections.tabifyDockWidget(guide_dock, log_dock)
-        log_dock.raise_()
-        self.sections.set_default([75, 55, 105, 500, 75])
+        self.sections.tabifyDockWidget(samples_dock, guide_dock)
+        self.sections.tabifyDockWidget(samples_dock, log_dock)
+        samples_dock.raise_()
+        self.sections.set_default([500, 55, 105, 500, 500])
 
         # hidden sections are brought back from this menu
         menu = QMenu(self)
@@ -1051,6 +1045,9 @@ class MainWindow(QMainWindow):
         guide_action.setShortcut("F1")
         guide_action.triggered.connect(lambda: FlagGuideDialog(self).exec())
         help_menu.addAction(guide_action)
+        intro_action = localized(QAction(self), "How this app works")
+        intro_action.triggered.connect(self.show_workflow_help)
+        help_menu.addAction(intro_action)
         help_menu.addAction(about_action)
         lang_menu = self.menuBar().addMenu("Language / \u0632\u0628\u0627\u0646")
         group = QActionGroup(self)
@@ -1072,13 +1069,6 @@ class MainWindow(QMainWindow):
         head.addWidget(localized(QLabel(), "Working folder:"))
         head.addWidget(self.root_edit)
         head.addWidget(pick)
-        intro = _intro_fold(
-            "How this app works",
-            "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
-            "Archive, then <b>2-4. Review</b> checks and merges them into "
-            "the tracker. The working folder is where Inbox/Archive/config "
-            "live \u2014 it defaults to the folder this app is in.",
-        )
         tabs = self.tabs = QTabWidget()
         tabs.setObjectName("sections")
         tabs.tabBar().setExpanding(False)
@@ -1090,7 +1080,6 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.review, tr(TAB_LABELS[1]))
         central = QWidget()
         lay = QVBoxLayout(central)
-        lay.addWidget(intro)
         lay.addLayout(head)
         lay.addWidget(tabs, 1)
         self.setCentralWidget(central)
@@ -1101,6 +1090,13 @@ class MainWindow(QMainWindow):
             layout = {}
         self._restore_window_geometry(layout.get("window"))
         self.review.restore_layout(layout)
+
+    def show_workflow_help(self):
+        QMessageBox.information(self, tr("How this app works"), tr(
+            "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
+            "Archive, then <b>2-4. Review</b> checks and merges them into "
+            "the tracker. The working folder is where Inbox/Archive/config "
+            "live \u2014 it defaults to the folder this app is in."))
 
     def _restore_window_geometry(self, value) -> None:
         if value is None:
