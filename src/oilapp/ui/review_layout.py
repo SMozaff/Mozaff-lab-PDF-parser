@@ -272,6 +272,8 @@ class SampleInspection(QWidget):
         close = self._tool("×", "Close")
         close.clicked.connect(self._close)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
         self.page_label.setWordWrap(True)
         header = QHBoxLayout()
         header.addWidget(self.source, 1)

@@ -205,7 +205,13 @@ def test_main_window_and_inspection_fit_in_both_languages(tmp_path, monkeypatch,
         window.show()
         window.review.inspection.show()
         app.processEvents()
-        assert window.width() <= 800 and window.height() <= 600
+        assert window.width() <= 800 and window.height() <= 600, {
+            "window": window.size().toTuple(), "minimum": window.minimumSizeHint().toTuple(),
+            "review": window.review.minimumSizeHint().toTuple(),
+            "inspector": window.review.inspection.minimumSizeHint().toTuple(),
+            "docks": {dock.objectName(): dock.minimumSizeHint().toTuple()
+                      for dock in window.review.sections.docks},
+        }
         assert window.review.table.isVisible()
         assert window.review.inspection.view.height() >= 100
         controls = window.review.inspection.controls_layout

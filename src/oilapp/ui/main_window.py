@@ -444,6 +444,10 @@ class ReviewTab(QWidget):
         bar.addWidget(reset_btn)
 
         lay = QVBoxLayout(self)
+        # Use explicit compact chrome instead of stacking native platform
+        # margins inside the main window and the docked review surface.
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(6)
         lay.addLayout(bar)
         lay.addWidget(self.workflow_status)
         lay.addWidget(self.sections, 1)
@@ -1141,6 +1145,8 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.review, tr(TAB_LABELS[1]))
         central = QWidget()
         lay = QVBoxLayout(central)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(6)
         lay.addLayout(head)
         lay.addWidget(tabs, 1)
         self.setCentralWidget(central)
