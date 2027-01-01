@@ -152,19 +152,32 @@ def apply(app, language: str = "en") -> None:
 
     from oilapp.config import ROOT
 
+    # A translator must be removed on switching back to English; keep a
+    # strong reference to the installed translator and reuse the bundled font.
+    previous = getattr(app, "_oilapp_translator", None)
+    if previous is not None:
+        app.removeTranslator(previous)
+        previous.deleteLater()
+        app._oilapp_translator = None
     family, qss = FONT_FAMILY, QSS
     if language == "fa":
-        font_id = QFontDatabase.addApplicationFont(str(ROOT / "assets" / "fonts" / "Yekan.ttf"))
-        families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
-        if families:
-            family = families[0]
+        if not hasattr(app, "_oilapp_farsi_font"):
+            font_id = QFontDatabase.addApplicationFont(str(ROOT / "assets" / "fonts" / "Yekan.ttf"))
+            families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+            app._oilapp_farsi_font = families[0] if families else None
+        if app._oilapp_farsi_font:
+            family = app._oilapp_farsi_font
             qss = qss.replace(FONT_FALLBACK, f'"{family}", {FONT_FALLBACK}')
-        qss = qss.replace("text-align: left", "text-align: right").replace("margin-right: 4px", "margin-left: 4px")
-        app.setLayoutDirection(Qt.RightToLeft)
-        # Qt's own buttons (OK, Cancel, Yes, No) and standard dialogs
+        qss = (qss.replace("text-align: left", "text-align: right")
+               .replace("margin-right: 4px", "margin-left: 4px")
+               .replace("border-radius: 0 10px 10px 10px", "border-radius: 10px 0 10px 10px"))
         translator = QTranslator(app)
         if translator.load("qtbase_fa", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
             app.installTranslator(translator)
+            app._oilapp_translator = translator
+        else:
+            translator.deleteLater()
+    app.setLayoutDirection(Qt.RightToLeft if language == "fa" else Qt.LeftToRight)
     font = QFont(family)
     font.setPointSize(10)
     app.setFont(font)

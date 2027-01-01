@@ -1,9 +1,23 @@
 """Small reusable widgets: foldable text, scaling image, flag guide dialog."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QTextCursor
 from oilapp.i18n import tr
 from PySide6.QtWidgets import (
-    QDialog, QLabel, QLineEdit, QPushButton, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
+    QDialog, QLabel, QLineEdit, QPushButton, QSizePolicy, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
+
+
+class PlainLog(QTextEdit):
+    """Show original technical details literally, not as untrusted rich text."""
+
+    def append(self, text):
+        cursor = self.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        if not self.document().isEmpty():
+            cursor.insertBlock()
+        cursor.insertText(str(text))
+        self.setTextCursor(cursor)
+        self.ensureCursorVisible()
 
 
 class Foldable(QWidget):
@@ -28,6 +42,11 @@ class Foldable(QWidget):
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.button.setChecked(expanded)
         self._apply(expanded)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.LayoutDirectionChange and hasattr(self, "button"):
+            self._apply(self.button.isChecked())
 
     def _apply(self, expanded: bool):
         collapsed = Qt.LeftArrow if self.isRightToLeft() else Qt.RightArrow

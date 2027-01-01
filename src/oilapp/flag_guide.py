@@ -3,7 +3,7 @@
 One source for the in-app guide, the table tooltips and docs/FLAGS.md
 (regenerate with:  python -m oilapp.flag_guide > docs/FLAGS.md).
 """
-from .i18n import tr
+from .i18n import tr, technical_detail
 
 _SEARCH_CHARS = str.maketrans(
     "يىك۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩_\u200c",
@@ -122,12 +122,12 @@ def explain_file(action: str, detail: str) -> str:
         return tr("The same Lab ID occurs twice inside this file ({ids}). Left in Inbox.").format(ids=ids)
     if action == "held" and (detail.startswith("LAB_ID_MISMATCH_PAGE_HEADER_VS_TABLE")
                              or (detail.startswith("LAYOUT_NOT_RECOGNISED") and ", Lab ID " in detail)):
-        return tr("Sample Lab IDs could not be matched safely ({detail}). Left in Inbox.").format(detail=detail)
+        return tr("Sample Lab IDs could not be matched safely ({detail}). Left in Inbox.").format(detail=technical_detail(detail))
     if action == "held" and detail.startswith("LAYOUT_NOT_RECOGNISED"):
-        return tr("No lab report was found in it (is it the supported report layout?). Left in Inbox.") + f" ({detail})"
+        return tr("No lab report was found in it (is it the supported report layout?). Left in Inbox.") + f" ({technical_detail(detail)})"
     if action == "held":
         return tr("No lab report was found in it (is it the supported report layout?). Left in Inbox.")
-    return tr("Processing failed ({detail}). Check whether the file is damaged.").format(detail=detail)
+    return tr("Processing failed ({detail}). Check whether the file is damaged.").format(detail=technical_detail(detail))
 
 
 def search_markdown(query: str) -> str:

@@ -34,7 +34,7 @@ from pathlib import Path
 from .archive_guard import checked_workbook
 
 from .asset import resolve_site
-from .i18n import display_number, tr
+from .i18n import explain_error, display_number, tr
 from .mapping import sample_records
 from .parser import parse_file
 from .organizer import CACHE_REL
@@ -128,7 +128,7 @@ def build_cases(root: Path, progress=None):
     for i, (archive_rel, index_rows) in enumerate(by_archive.items(), 1):
         kind, value = parsed[root / archive_rel]
         if kind == "err":
-            emit(Event("extract", tr("error: {name}: {msg}").format(name=archive_rel, msg=value), index=i, total=total,
+            emit(Event("extract", tr("error: {name}: {msg}").format(name=archive_rel, msg=explain_error(value)), index=i, total=total,
                        level="error", outcome="error"))
             raise value
         cases, flags = value
@@ -333,10 +333,10 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
         reports = merge_groups(tracker_copy, batch, backups_dir, progress=merged)
     except ReplacementDurabilityError as exc:
         # The new tracker is already installed; do not claim no write occurred.
-        emit(Event("merge", str(exc), level="error", outcome="error"))
+        emit(Event("merge", explain_error(exc), level="error", outcome="error"))
         raise
     except Exception as exc:  # noqa: BLE001 - reported, then re-raised
-        emit(Event("merge", tr("error: nothing was saved: {msg}").format(msg=exc), level="error", outcome="error"))
+        emit(Event("merge", tr("error: nothing was saved: {msg}").format(msg=explain_error(exc)), level="error", outcome="error"))
         raise
     try:
         emit(Event("merge", tr("Tracker saved"), level="ok"))

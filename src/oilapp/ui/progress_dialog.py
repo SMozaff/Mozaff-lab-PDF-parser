@@ -12,12 +12,14 @@ from PySide6.QtWidgets import (
 )
 
 from oilapp.progress import Cancelled, CancellableProgress
-from oilapp.i18n import display_number, tr
+from oilapp.i18n import display_number, explain_error, language, tr
 from oilapp.ui.progress_matrix import MatrixState, MatrixWidget
 
 SUCCESS = {"moved", "extracted", "merged"}
 SKIPPED = {"duplicate", "held"}
 FAILED = {"error"}
+COUNTER_LABELS = (("total", "Total"), ("completed", "Completed"), ("successful", "Successful"),
+                  ("skipped", "Held / skipped"), ("failed", "Processing errors"))
 
 
 class _Worker(QThread):
@@ -45,7 +47,7 @@ class _Worker(QThread):
             self.cancelled.emit()
             return
         except Exception as exc:  # noqa: BLE001 - shown in the monitor
-            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            self.failed.emit(explain_error(exc, include_type=True))
             return
         self.succeeded.emit(result)
 
@@ -68,9 +70,7 @@ class ProgressDialog(QDialog):
 
         grid = QGridLayout()
         self._labels = {}
-        names = [("total", "Total"), ("completed", "Completed"), ("successful", "Successful"),
-                 ("skipped", "Held / skipped"), ("failed", "Processing errors")]
-        for col, (key, caption) in enumerate(names):
+        for col, (key, caption) in enumerate(COUNTER_LABELS):
             grid.addWidget(QLabel(tr(caption)), 0, col)
             value = QLabel(display_number(0))
             value.setStyleSheet("font-weight: 600;")
@@ -125,7 +125,11 @@ class ProgressDialog(QDialog):
                 self.log.appendPlainText(line)
 
     def _bad(self, message: str):
-        self._finish(tr("Stopped: {msg}").format(msg=message))
+        # Keep the short actionable Persian message in the status label and
+        # the full diagnostic, including the original exception, in the log.
+        heading = message.split("\n", 1)[0] if language() == "fa" else message
+        self.log.appendPlainText(message)
+        self._finish(tr("Stopped: {msg}").format(msg=heading))
         self._on_fail(message)
 
     def cancel(self):
@@ -157,7 +161,7 @@ class ProgressDialog(QDialog):
     # --- events from the worker -----------------------------------------
     def handle(self, event):
         if not (self._running and self._worker.cancel_requested):
-            self.status.setText(event.message)
+            self.status.setText(event.message.split("\n", 1)[0] if language() == "fa" else event.message)
         if event.total:
             self._counts["total"] = event.total
             self.matrix_state.advance_to(100 * event.index / event.total if event.index else 0)
