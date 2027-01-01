@@ -61,9 +61,12 @@ from oilapp.ui.review_layout import (
 )
 from oilapp.organizer import organize, start_over
 from oilapp.review import Memory, build_items, case_overrides, extract, merge_items, merge_owners, render_page
-from oilapp.tracker import derive_blank_template
+from oilapp.tracker import derive_blank_template, read_rows, _lab_id_key
+from oilapp.mapping import sample_records
+from oilapp.review import apply_overrides
+from oilapp.fa import FA
 
-COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides"]
+COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides", "Site", "Asset code", "Sample date (Jalali)", "Source PDF"]
 FILTER_LABELS = ["All flags", "Only flagged", "History only", "Not in tracker"]
 TAB_LABELS = ["1. Organize", "2-4. Review && Merge"]
 DEFAULT_WINDOW_SIZE = (1200, 750)
@@ -268,6 +271,7 @@ class ReviewTab(QWidget):
         self._generation = 0
         self._review_context = None
         self._busy = False
+        self._tracker_rows = None
 
         # Output file: New (derive_blank_template at a path the user picks)
         # or Existing (any already-existing output, including the real
@@ -393,6 +397,7 @@ class ReviewTab(QWidget):
         self.pdf_geometry = None
         self.inspection = SampleInspection()
         self.inspection.detached.clicked.connect(self.open_pdf)
+        self.inspection.undo.clicked.connect(self._undo_case_corrections)
         self.inspection.hide()
         samples = self.samples_splitter = QSplitter()
         samples.addWidget(self.table)
@@ -503,6 +508,7 @@ class ReviewTab(QWidget):
         self._generation += 1
         self._review_context = None
         self.items, self.cases, self.memory = [], [], None
+        self._tracker_rows = None
         self._clear_preview()
         self.refresh_table()
         self._update_actions()
@@ -533,6 +539,8 @@ class ReviewTab(QWidget):
             button.setEnabled(not self._busy and selected is not None)
         self.resolve_btn.setEnabled(not self._busy and selected is not None and selected.needs_text)
         self.inspection.detached.setEnabled(not self._busy and selected is not None)
+        self.inspection.undo.setEnabled(not self._busy and selected is not None and any(
+            it.overrides for it in self.items if it.case_index == selected.case_index))
         total_selected = sum(it.selected for it in self.items)
         shown_selected = sum(it.selected for it in self._row_items)
         self.selection_summary.setText(tr(
@@ -618,7 +626,7 @@ class ReviewTab(QWidget):
         try:
             ProgressDialog(tr("Build review"), self, getattr(self.window(), "matrix_state", None)).run(
                 lambda emit: extract(root, tracker_path=tracker, progress=emit),
-                lambda cases: self._build_done(cases, root, tracker, generation),
+                lambda cases: self._complete_build(cases, root, tracker, generation),
                 lambda msg: self._build_failed(msg, generation),
                 discard_cancelled_result=True,
             )
@@ -638,6 +646,10 @@ class ReviewTab(QWidget):
         if detail:
             self.result.append(detail)
 
+    def _complete_build(self, cases, root, tracker, generation):
+        self._build_done(cases, root, tracker, generation)
+        return self._review_context is not None
+
     def _build_done(self, cases, root, tracker, generation=None):
         context = (Path(root).resolve(), Path(tracker).resolve())
         if (generation is not None and generation != self._generation) or context != self._context():
@@ -651,6 +663,12 @@ class ReviewTab(QWidget):
                                 tr("STOPPED: {msg}").format(msg=explain_error(exc)) + "\n" + traceback.format_exc(limit=2))
             return
         self.cases, self.memory, self.items = cases, memory, items
+        try:
+            _, tracker_rows = read_rows(tracker, "Oil samples", 3)
+            self._tracker_rows = {_lab_id_key(row.get("Lab ID")): row for row in tracker_rows}
+        except Exception as exc:
+            self._tracker_rows = None
+            self.result.append(tr("Tracker comparison unavailable: {msg}").format(msg=explain_error(exc)))
         self._review_context = context
         duplicates = sum(it.is_duplicate for it in self.items)
         self._report_status("Review ready. Check the samples and confirm the output before merging." if items
@@ -689,11 +707,14 @@ class ReviewTab(QWidget):
         header.setSortIndicator(column, self._sort_order)
         self.refresh_table()
 
-    @staticmethod
-    def _display_cells(it):
+    def _display_cells(self, it):
+        case = self.cases[it.case_index] if 0 <= it.case_index < len(self.cases) else {}
+        samples = case.get("samples") or []
+        sample = samples[it.sample_index] if 0 <= it.sample_index < len(samples) else {}
         return (it.lab_id, tr("history" if it.is_history else "current"),
                 tr("yes" if it.already_in_tracker else "no"), ", ".join(tr(flag) for flag in it.flags),
-                ", ".join(f"{tr(key)}={value}" for key, value in it.overrides.items()))
+                ", ".join(f"{tr(key)}={value}" for key, value in it.overrides.items()),
+                str(it.site or ""), str(it.code or ""), str(sample.get("date_sampled") or ""), str(it.archive_path or ""))
 
     def refresh_table(self):
         """Rebuild visible rows from ReviewItem.selected (model -> view)."""
@@ -728,6 +749,8 @@ class ReviewTab(QWidget):
                     self.table.setCurrentCell(row, 1, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
                     break
             self.table.resizeColumnsToContents()
+            for col in range(1, len(COLUMNS)):
+                self.table.setColumnWidth(col, min(260, self.table.columnWidth(col)))
             self.table.horizontalScrollBar().setValue(scroll[0])
             self.table.verticalScrollBar().setValue(scroll[1])
         except Exception:
@@ -805,6 +828,42 @@ class ReviewTab(QWidget):
             self.inspection.clear()
         else:
             self.inspection.inspect(self.root(), item)
+            self._refresh_comparison(item)
+
+    def _refresh_comparison(self, item):
+        if not 0 <= item.case_index < len(self.cases):
+            self.inspection.set_comparison([])
+            return
+        case = self.cases[item.case_index]
+        try:
+            kwargs = {"serial": case.get("_serial"), "archive_path": case.get("_archive_path")}
+            original = sample_records(case, **kwargs)[item.sample_index]
+            effective, _ = apply_overrides(case, case_overrides(self.items, item.case_index))
+            corrected = sample_records(effective, **kwargs)[item.sample_index]
+        except (ValueError, IndexError, KeyError):
+            self.inspection.set_comparison([])
+            return
+        existing = (self._tracker_rows or {}).get(item.lab_id, {})
+        rows = [(tr(key) if key in FA else key, original[key],
+                 existing.get(key, "") if self._tracker_rows is not None else tr("Unavailable"),
+                 corrected.get(key, "") if corrected.get(key) != original[key] else "")
+                for key in original if not key.startswith("_")]
+        self.inspection.set_comparison(rows)
+
+    def _undo_case_corrections(self):
+        item = self._selected_item()
+        if self._busy or item is None:
+            return
+        generation = self._generation
+        if QMessageBox.question(self, tr("Undo case corrections"), tr("Remove all manual corrections for this case?"),
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        if generation != self._generation:
+            return
+        for row in self.items:
+            if row.case_index == item.case_index:
+                row.overrides.clear()
+        self.refresh_table()
 
     def open_pdf(self):
         if self._busy:
@@ -965,9 +1024,12 @@ class ReviewTab(QWidget):
                                 tr("MERGE STOPPED: {msg}").format(msg=str(exc)))
             return
         generation = self._generation
+        snapshot = [(id(it), it.selected, dict(it.overrides)) for it in items]
         if not self._confirm_merge(tracker, owners):
             return
-        if generation != self._generation or not self._can_merge():
+        if (generation != self._generation or not self._can_merge()
+                or exclude != self.exclude_dups.isChecked()
+                or snapshot != [(id(it), it.selected, dict(it.overrides)) for it in self.items]):
             return
         from oilapp.ui.progress_dialog import ProgressDialog
 

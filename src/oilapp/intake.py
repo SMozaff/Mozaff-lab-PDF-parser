@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .archive_guard import ArchiveValidationError, checked_archive
-from .progress import Event, noop
+from .progress import Event, noop, check_cancelled
 from .i18n import tr
 
 
@@ -48,14 +48,19 @@ def _write_pdf(dest: Path, fill):
             part.unlink()
 
 
+def _skip(result, name, reason, emit):
+    result.skipped.append((name, reason))
+    emit(Event("intake", reason, level="warn", outcome="skipped", item=name, reason=reason))
+
+
 def _copy_pdf(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     if src.suffix.lower() != ".pdf":
-        result.skipped.append((src.name, tr("not a .pdf file")))
+        _skip(result, src.name, tr("not a .pdf file"), emit)
         return
     dest = _unique_dest(inbox, src.name)
     _write_pdf(dest, lambda part: shutil.copy2(src, part))
     result.placed.append(dest)
-    emit(Event("intake", tr("added: {name}").format(name=dest.name)))
+    emit(Event("intake", tr("added: {name}").format(name=dest.name), level="ok", outcome="added", item=dest.name))
 
 
 def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
@@ -66,14 +71,15 @@ def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     try:
         with checked_archive(src, workbook=False) as (_, zf):
             for info in zf.infolist():
+                check_cancelled(emit)
                 if info.is_dir():
                     continue
                 member_path = Path(info.filename)
                 if member_path.is_absolute() or ".." in member_path.parts:
-                    result.skipped.append((info.filename, tr("unsafe path inside zip, skipped")))
+                    _skip(result, info.filename, tr("unsafe path inside zip, skipped"), emit)
                     continue
                 if member_path.suffix.lower() != ".pdf":
-                    result.skipped.append((info.filename, tr("not a .pdf file")))
+                    _skip(result, info.filename, tr("not a .pdf file"), emit)
                     continue
                 dest = _unique_dest(inbox, member_path.name)
                 def unzip(part, info=info):
@@ -82,7 +88,7 @@ def _extract_zip(src: Path, inbox: Path, result: IntakeResult, emit=noop):
 
                 _write_pdf(dest, unzip)
                 result.placed.append(dest)
-                emit(Event("intake", tr("added: {name}").format(name=dest.name)))
+                emit(Event("intake", tr("added: {name}").format(name=dest.name), level="ok", outcome="added", item=dest.name))
 
     except ArchiveValidationError as exc:
         raise IntakeError(str(exc)) from exc
@@ -92,13 +98,14 @@ def _copy_folder(src: Path, inbox: Path, result: IntakeResult, emit=noop):
     """Non-recursive: only *.pdf directly inside the picked folder, matching
     the existing organize() behaviour of scanning Inbox with a flat glob."""
     for item in sorted(src.iterdir()):
+        check_cancelled(emit)
         if item.is_file() and item.suffix.lower() == ".pdf":
             dest = _unique_dest(inbox, item.name)
             _write_pdf(dest, lambda part, item=item: shutil.copy2(item, part))
             result.placed.append(dest)
-            emit(Event("intake", tr("added: {name}").format(name=dest.name)))
+            emit(Event("intake", tr("added: {name}").format(name=dest.name), level="ok", outcome="added", item=dest.name))
         elif item.is_file():
-            result.skipped.append((item.name, tr("not a .pdf file")))
+            _skip(result, item.name, tr("not a .pdf file"), emit)
 
 
 def intake_sources(root: Path, sources: list, progress=None) -> IntakeResult:
@@ -114,9 +121,10 @@ def intake_sources(root: Path, sources: list, progress=None) -> IntakeResult:
     emit = progress or noop
 
     for raw in sources:
+        check_cancelled(emit)
         src = Path(raw)
         if not src.exists():
-            result.skipped.append((str(src), tr("does not exist")))
+            _skip(result, str(src), tr("does not exist"), emit)
             continue
         if src.is_dir():
             _copy_folder(src, inbox, result, emit)
@@ -125,6 +133,6 @@ def intake_sources(root: Path, sources: list, progress=None) -> IntakeResult:
         elif src.suffix.lower() == ".pdf":
             _copy_pdf(src, inbox, result, emit)
         else:
-            result.skipped.append((src.name, tr("not a .pdf or .zip file or a folder")))
+            _skip(result, src.name, tr("not a .pdf or .zip file or a folder"), emit)
 
     return result

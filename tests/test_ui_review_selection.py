@@ -967,3 +967,54 @@ def test_merge_confirmation_can_cancel_with_hidden_selection(tmp_path, monkeypat
     tab.merge()
     assert out.read_bytes() == before
     assert tab.merge_btn.isEnabled()
+
+def test_progress_validation_failure_does_not_report_finished():
+    from types import SimpleNamespace
+    from oilapp.ui.progress_dialog import ProgressDialog
+    _app()
+    dialog = ProgressDialog("Build")
+    dialog._worker = SimpleNamespace(cancel_requested=False)
+    dialog._discard_cancelled_result = True
+    dialog._running = True
+    seen = []
+    def validate(result):
+        assert dialog._running
+        assert dialog.status.text() == "Validating results..."
+        return False
+    dialog._on_done = validate
+    dialog._on_fail = seen.append
+    dialog._ok([])
+    assert seen and dialog.status.text().startswith("Stopped:")
+
+
+def test_intake_progress_does_not_report_no_files_processed():
+    from oilapp.progress import Event
+    from oilapp.ui.progress_dialog import ProgressDialog
+    _app()
+    dialog = ProgressDialog("Intake")
+    dialog._discard_cancelled_result = False
+    dialog._on_done = lambda result: None
+    dialog.handle(Event("intake", "Copied", outcome="added"))
+    dialog.handle(Event("intake", "Skipped", outcome="skipped"))
+    dialog._ok(None)
+    assert dialog._counts == {"total": 2, "completed": 2, "successful": 1, "skipped": 1, "failed": 0}
+    assert "held or skipped" in dialog.status.text()
+
+
+def test_inspection_comparison_and_case_correction_undo(tmp_path, monkeypatch):
+    import oilapp.ui.main_window as mw
+    tab, _ = _ready_tab(tmp_path)
+    tab.table.selectRow(0)
+    item = tab._selected_item()
+    tab._refresh_comparison(item)
+    assert tab.inspection.comparison.rowCount() > 0
+    assert tab.table.columnCount() == 10
+    for row in tab.items:
+        row.overrides["device_name"] = "alternate"
+    tab._refresh_comparison(item)
+    assert any(tab.inspection.comparison.item(r, 3).text() for r in range(tab.inspection.comparison.rowCount()))
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a: mw.QMessageBox.Yes)
+    tab._undo_case_corrections()
+    assert not any(row.overrides for row in tab.items)
+    tab.reset_review()
+    assert tab.inspection.comparison.rowCount() == 0

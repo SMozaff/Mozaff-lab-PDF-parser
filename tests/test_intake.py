@@ -143,3 +143,14 @@ def test_duplicate_filenames_across_sources_get_unique_names(tmp_path):
     assert len(result.placed) == 2
     names = sorted(p.name for p in result.placed)
     assert names == ["same (1).pdf", "same.pdf"] or names == ["same.pdf", "same (1).pdf"]
+
+
+def test_intake_reports_terminal_outcomes(tmp_path):
+    from oilapp.intake import intake_sources
+    root = tmp_path / "work"
+    pdf = tmp_path / "file.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    events = []
+    result = intake_sources(root, [pdf, tmp_path / "missing.pdf"], progress=events.append)
+    assert len(result.placed) == len(result.skipped) == 1
+    assert [ev.outcome for ev in events] == ["added", "skipped"]

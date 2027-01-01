@@ -8,7 +8,7 @@ from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QDialog, QDockWidget, QHBoxLayout, QLabel, QMainWindow, QToolButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QScrollArea, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
 )
 
 from oilapp.i18n import display_number, tr
@@ -263,7 +263,25 @@ class SampleInspection(QWidget):
         for widget in (self.previous, self.page_label, self.next, smaller, larger, fit, self.detached, close):
             row.addWidget(widget)
         layout.addLayout(row)
+        self.comparison = QTableWidget(0, 4)
+        self.comparison.setMinimumHeight(48)
+        self.comparison.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.comparison.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.comparison.verticalHeader().hide()
+        bind_dynamic(self.comparison, "setHorizontalHeaderLabels", lambda: [tr(key) for key in
+            ("Field", "Extracted value", "Existing tracker value", "Manual correction")])
+        localized(self.comparison, "Tracker values are a read-only snapshot; final merge rules still apply.", setter="setToolTip")
+        self.comparison.hide()
+        compare = self._tool("≡", "Compare values")
+        compare.setCheckable(True)
+        compare.toggled.connect(self.comparison.setVisible)
+        self.undo = self._tool("↶", "Undo case corrections")
+        self.undo.setEnabled(False)
+        row.addWidget(compare)
+        row.addWidget(self.undo)
+
         layout.addWidget(self.view, 1)
+        layout.addWidget(self.comparison, 1)
         self.clear()
 
     @staticmethod
@@ -272,6 +290,15 @@ class SampleInspection(QWidget):
         button.setText(symbol)
         localized(button, label, setter="setToolTip")
         return localized(button, label, setter="setAccessibleName")
+
+    def set_comparison(self, rows):
+        self.comparison.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                cell = QTableWidgetItem("" if value is None else str(value))
+                cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+                self.comparison.setItem(i, j, cell)
+
 
     def _source_text(self):
         if self._message:
@@ -310,6 +337,7 @@ class SampleInspection(QWidget):
 
     def clear(self):
         self._sample = self._path = self._message = None
+        self.set_comparison([])
         self._search.setSearchString("")
         self._document.close()
         self.source.setText(self._source_text())
