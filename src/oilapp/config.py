@@ -10,6 +10,11 @@ def _default_root() -> Path:
     # (blueprint section 13: config travels with the app).
     if getattr(sys, "frozen", False):
         return Path(sys._MEIPASS)
+    # A regular wheel contains a private, read-only resource tree. Editable
+    # installs still resolve the original checkout's files.
+    package_resources = Path(__file__).resolve().parent / "_resources"
+    if package_resources.is_dir():
+        return package_resources
     return Path(__file__).resolve().parents[2]
 
 

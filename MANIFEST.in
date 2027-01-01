@@ -1,0 +1,6 @@
+include config/Oil_Analysis_PDF_Scanning_Manifest.json
+include Oil_Analysis_Five_Projects_1405_PDF_Import.xlsx
+include assets/icon.png
+include assets/icon.ico
+include assets/splash.png
+include assets/fonts/Yekan.ttf

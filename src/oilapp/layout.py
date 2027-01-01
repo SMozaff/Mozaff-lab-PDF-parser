@@ -5,12 +5,15 @@ Reads text through oilapp.textdecode (text_in, logical, visual_line) and follows
 import re
 import json
 import collections
+import math
 import pdfplumber
+from pdfminer.pdftypes import resolve1
+from pdfminer.psparser import literal_name
 from .config import load_manifest
 from .textdecode import AR, cache, text_in, logical, visual_line, lines_of, norm_letters
 
 MAN = load_manifest()
-BAND = (0.66, 0.92, 0.99)
+BAND = tuple(MAN["document_signature"]["must_match"]["section_band_fill_rgb"])
 
 def isband(r):
     c=r.get('non_stroking_color'); return c and len(c)==3 and tuple(round(float(x),2) for x in c)==BAND
@@ -38,18 +41,95 @@ def assign(anchors,x):
         if lo<=x<hi: return i
     return None
 
+class SampleAnchorError(ValueError):
+    """The document or sample table cannot be mapped safely."""
+
+
+def _layout_error(p, detail):
+    raise SampleAnchorError(f"LAYOUT_NOT_RECOGNISED: page {p.page_number}: {detail}")
+
+
+def _check_page_geometry(p):
+    signature = MAN["document_signature"]["must_match"]
+    coordinates = MAN["manifest"]["coordinate_system"]
+    expected_width, expected_height = coordinates["page_size"]
+    tolerance = signature["page_size_tolerance_pt"]
+    if p.rotation != coordinates["rotation"]:
+        _layout_error(p, f"unsupported rotation {p.rotation}")
+    if not (math.isfinite(p.width) and math.isfinite(p.height)
+            and abs(p.width - expected_width) <= tolerance
+            and abs(p.height - expected_height) <= tolerance):
+        _layout_error(p, f"unsupported page size {p.width:g} x {p.height:g} pt")
+    # The fixed manifest boxes refer to an untransformed MediaBox with its
+    # origin at (0, 0). Cropping or changing UserUnit can alter that meaning.
+    media, crop = p.mediabox, p.cropbox
+    if (not all(math.isfinite(v) for v in (*media, *crop))
+            or abs(media[0]) > 0.01 or abs(media[1]) > 0.01
+            or any(abs(a - b) > 0.01 for a, b in zip(media, crop))
+            or resolve1(p.page_obj.attrs.get("UserUnit", 1)) != 1):
+        _layout_error(p, "unsupported page origin, crop box or UserUnit")
+
+
+def _check_page_fonts(p):
+    # The decoder uses the embedded TrueType cmap keyed by Identity-H CIDs.
+    # Refuse other font encodings before rendering their characters.
+    expected = set(MAN["document_signature"]["must_match"]["fonts"])
+    found = set()
+    fonts = resolve1(p.page_obj.resources.get("Font", {}))
+    for ref in fonts.values():
+        font = resolve1(ref)
+        name = literal_name(font.get("BaseFont"))
+        if name not in expected:
+            continue
+        found.add(name)
+        descendants = resolve1(font.get("DescendantFonts", []))
+        if (literal_name(font.get("Subtype")) != "Type0"
+                or literal_name(font.get("Encoding")) != "Identity-H"
+                or len(descendants) != 1):
+            _layout_error(p, f"unsupported font encoding for {name}")
+        descendant = resolve1(descendants[0])
+        descriptor = resolve1(descendant.get("FontDescriptor", {}))
+        if (literal_name(descendant.get("Subtype")) != "CIDFontType2"
+                or "FontFile2" not in descriptor):
+            _layout_error(p, f"missing embedded TrueType font for {name}")
+    if found != expected:
+        _layout_error(p, f"missing required fonts: {', '.join(sorted(expected - found))}")
+
+
 def parse_page(p):
+    _check_page_geometry(p)
+    _check_page_fonts(p)
     chars,raw=clean_chars(p)
+    signature = MAN["document_signature"]["must_match"]
+    if text_in(chars, signature["title_box"]) != signature["title_text"]:
+        _layout_error(p, "document title does not match manifest")
+    extra_fonts = {c["fontname"] for c in chars} - set(signature["fonts"])
+    if extra_fonts:
+        _layout_error(p, f"unsupported font(s): {', '.join(sorted(extra_fonts))}")
     bands=sorted([r for r in p.rects if isband(r)],key=lambda r:r['top'])
+    left, right = signature["section_band_x"]
+    tolerance = MAN["manifest"]["coordinate_system"]["tolerance"]
+    def band_geometry(rect):
+        return (abs(rect["x0"] - left) <= tolerance["x"]
+                and abs(rect["x1"] - right) <= tolerance["x"]
+                and abs(rect["height"] - signature["section_band_height"]) <= tolerance["y"])
+
+    for band in bands:
+        if not band_geometry(band):
+            _layout_error(p, "section band geometry does not match manifest")
+    # A full-width filled band with the expected shape but a different
+    # color must not disappear from the extracted measurement sections.
+    if any(r.get("fill") and band_geometry(r) and not isband(r) for r in p.rects):
+        _layout_error(p, "section band color does not match manifest")
     hdr=any(''.join(c['text'] for c in chars if bands and bands[0]['top']-1<=c['top']<=bands[0]['bottom']).find('Header')>=0 for _ in [0])
-    if len(bands)<5 or not hdr: return {'type':'chart','lab':text_in(chars,[44,82,16,27])}
     H=MAN['page_header']['fields']
+    if len(bands)<5 or not hdr:
+        if hdr or len(bands) >= 5:
+            _layout_error(p, "incomplete or unrecognised data-page section bands")
+        return {'type':'chart','lab':text_in(chars,H['lab_id']['box'])}
     d={'type':'data','chars':chars,'p':p,'bands':bands,
        'lab':text_in(chars,H['lab_id']['box']),'date':text_in(chars,H['report_date_jalali']['box'])}
     return d
-
-class SampleAnchorError(ValueError):
-    """The sample table cannot be assigned to Lab IDs safely."""
 
 
 def _anchor_error(d, detail, code="LAYOUT_NOT_RECOGNISED"):
@@ -185,11 +265,11 @@ def page_kinds(path):
     out = []
     with pdfplumber.open(path) as pdf:
         for p in pdf.pages:
+            d = parse_page(p)
             chars, _ = clean_chars(p)
             H = MAN["page_header"]["fields"]
             lab = text_in(chars, H["lab_id"]["box"])
             valid = bool(re.fullmatch(r"\d{8}", lab or ""))
-            d = parse_page(p)
             if d["type"] == "data":
                 out.append(("data", lab))
             elif valid:
