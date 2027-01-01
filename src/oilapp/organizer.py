@@ -25,7 +25,7 @@ import re
 import shutil
 from collections import Counter
 from .flag_guide import explain_file
-from .i18n import display_number, tr
+from .i18n import explain_error, display_number, tr
 from .progress import Event, noop
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -260,7 +260,7 @@ def organize(root: Path, now=None, progress=None) -> list:
         except SampleAnchorError as exc:
             add(FileResult(src.name, "held", str(exc)))
         except Exception as exc:  # noqa: BLE001 - report per file, keep going
-            add(FileResult(src.name, "error", f"{type(exc).__name__}: {exc}"))
+            add(FileResult(src.name, "error", explain_error(exc, include_type=True)))
 
     return results
 

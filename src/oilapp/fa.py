@@ -297,4 +297,17 @@ FA = {
     "No explanation available.": "توضیحی برای این مورد ثبت نشده است.",
     "{field}:": "«{field}»",
     "* {serial} Lab ID {lab_id}: {detail}": "* {serial}، شناسهٔ آزمایشگاهی {lab_id}، {detail}",
+    # Remaining localization audit: diagnostics and language changes.
+    "CHART_TITLES_NOT_FOUND": "عنوان نمودار یافت نشد",
+    "RATING_SHAPE_MISMATCH": "ناهم‌خوانی ساختار ارزیابی",
+    "Technical details: {detail}": "جزئیات فنی: {detail}",
+    "The file may already have been replaced. Verify it before retrying.": "ممکن است فایل قبلاً جایگزین شده باشد. پیش از تلاش دوباره آن را بررسی کنید.",
+    "Check file access and close other programs using the file before retrying.": "دسترسی به فایل را بررسی کنید و پیش از تلاش دوباره برنامه‌های دیگری را که از فایل استفاده می‌کنند ببندید.",
+    "The output contains repeated Lab IDs. Resolve them in the workbook before retrying.": "فایل خروجی دارای شناسه‌های آزمایشگاهی تکراری است. پیش از تلاش دوباره آن‌ها را در فایل اکسل اصلاح کنید.",
+    "The archive or workbook could not be read safely. Check the source file.": "خواندن ایمن فایل فشرده یا اکسل ممکن نبود. فایل منبع را بررسی کنید.",
+    "The report layout or sample identity is unsupported. Check the PDF; it was not imported.": "چیدمان گزارش یا شناسهٔ نمونه پشتیبانی نمی‌شود. PDF را بررسی کنید؛ وارد نشده است.",
+    "Check that the file exists and the correct working folder is selected.": "وجود فایل و انتخاب پوشهٔ کاری صحیح را بررسی کنید.",
+    "Choose a different file name; an existing file will not be overwritten.": "نام دیگری انتخاب کنید؛ فایل موجود بازنویسی نمی‌شود.",
+    "Check the file and the technical details before retrying.": "پیش از تلاش دوباره فایل و جزئیات فنی را بررسی کنید.",
+    "Could not save the language preference.": "ذخیرهٔ زبان انتخاب‌شده ممکن نبود.",
 }

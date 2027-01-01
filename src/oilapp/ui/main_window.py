@@ -34,7 +34,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QLocale, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
@@ -43,8 +43,9 @@ from PySide6.QtWidgets import (
 )
 
 from oilapp.flag_guide import describe, explain_file
-from oilapp.i18n import LANGUAGES, language, read_settings, save_setting, set_language, display_number, tr
-from oilapp.ui.widgets import FlagGuideDialog, Foldable, ScaledImage
+from oilapp.i18n import LANGUAGES, language, read_settings, save_setting, set_language, display_number, tr, startup_language, explain_error
+from oilapp.ui.localized import bind_dynamic, localized, retranslate_tree
+from oilapp.ui.widgets import FlagGuideDialog, Foldable, PlainLog, ScaledImage
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
@@ -62,6 +63,8 @@ from oilapp.review import Memory, build_items, extract, merge_items, render_page
 from oilapp.tracker import derive_blank_template
 
 COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides"]
+FILTER_LABELS = ["All flags", "Only flagged", "History only", "Not in tracker"]
+TAB_LABELS = ["1. Organize", "2-4. Review && Merge"]
 DEFAULT_WINDOW_SIZE = (1200, 750)
 
 # manifest top_block.fields -- the only case keys apply_overrides (and so
@@ -97,7 +100,18 @@ def _app_root() -> Path:
 
 def _step_label(number: str, title: str, body: str) -> Foldable:
     """A foldable step explanation shown at the top of a tab."""
-    return Foldable(tr("Step {number}: {title}").format(number=display_number(number), title=title), body)
+    fold = Foldable("", "")
+    bind_dynamic(fold.button, "setText", lambda: tr("Step {number}: {title}").format(
+        number=display_number(number), title=tr(title)))
+    localized(fold.body, body)
+    return fold
+
+
+def _intro_fold(title, body):
+    fold = Foldable("", "")
+    localized(fold.button, title)
+    localized(fold.body, body)
+    return fold
 
 
 def merge_summary(reports, items, exclude_duplicates) -> list:
@@ -127,19 +141,19 @@ class OrganizeTab(QWidget):
     def __init__(self, root_edit: QLineEdit):
         super().__init__()
         self.root_edit = root_edit
-        self.log = QTextEdit(readOnly=True)
+        self.log = PlainLog(readOnly=True)
 
-        pick_files = QPushButton(tr("Add PDF files..."))
+        pick_files = localized(QPushButton(), "Add PDF files...")
         pick_files.setIcon(icons.import_pdf())
         pick_files.clicked.connect(self.pick_files)
-        pick_zip = QPushButton(tr("Add a zip of PDFs..."))
+        pick_zip = localized(QPushButton(), "Add a zip of PDFs...")
         pick_zip.setProperty("secondary", True)
         pick_zip.clicked.connect(self.pick_zip)
-        pick_folder = QPushButton(tr("Add a folder of PDFs..."))
+        pick_folder = localized(QPushButton(), "Add a folder of PDFs...")
         pick_folder.setProperty("secondary", True)
         pick_folder.clicked.connect(self.pick_folder)
 
-        run = QPushButton(tr("1. Organize Inbox"))
+        run = localized(QPushButton(), "1. Organize Inbox")
         run.setIcon(icons.extract_data())
         run.clicked.connect(self.run_organize)
 
@@ -149,23 +163,23 @@ class OrganizeTab(QWidget):
 
         lay = QVBoxLayout(self)
         lay.addWidget(_step_label(
-            "1", tr("Pick your source PDFs, then Organize"),
-            tr("Choose the PDF files you want to import: individual files, a "
+            "1", "Pick your source PDFs, then Organize",
+            "Choose the PDF files you want to import: individual files, a "
             "zip containing a batch of them, or a whole folder. They are "
             "copied into this app's <b>Inbox</b> and, once you click "
             "\u201cOrganize Inbox\u201d, each one is checked, given a serial "
             "number, and moved into <b>Archive</b>. A file already seen "
             "before (same content) is skipped as a duplicate. Nothing is "
             "written to any Excel output yet \u2014 this step only sorts "
-            "files. When this is done, open the <b>Review</b> tab.")))
+            "files. When this is done, open the <b>Review</b> tab."))
         lay.addLayout(pick_row)
         lay.addWidget(run)
-        again = QPushButton(tr("Start over..."))
+        again = localized(QPushButton(), "Start over...")
         again.setProperty("secondary", True)
-        again.setToolTip(tr("Move all archived PDFs back to Inbox so they can be organized again."))
+        localized(again, "Move all archived PDFs back to Inbox so they can be organized again.", setter="setToolTip")
         again.clicked.connect(self.start_over)
         lay.addWidget(again)
-        lay.addWidget(QLabel(tr("What happened:")))
+        lay.addWidget(localized(QLabel(), "What happened:"))
         lay.addWidget(self.log)
 
     def root(self) -> Path:
@@ -223,7 +237,7 @@ class OrganizeTab(QWidget):
         try:
             names = start_over(self.root())
         except Exception as exc:  # noqa: BLE001
-            self.log.append(tr("STOPPED: {msg}").format(msg=exc))
+            self.log.append(tr("STOPPED: {msg}").format(msg=explain_error(exc)))
             return
         self.log.append(tr("Start over: {n} PDF(s) are back in Inbox. Click Organize Inbox.").format(n=display_number(len(names))))
         self.started_over.emit()
@@ -261,47 +275,49 @@ class ReviewTab(QWidget):
         # "one tracker forever" design).
         self.tracker_edit = QLineEdit()
         self.tracker_edit.setReadOnly(True)
-        self.tracker_edit.setPlaceholderText(tr("No output file chosen yet \u2014 use the buttons on the right"))
-        self.new_output_btn = QPushButton(tr("New file..."))
+        self.tracker_edit.setLayoutDirection(Qt.LeftToRight)
+        self.tracker_edit.setAlignment(Qt.AlignLeft)
+        localized(self.tracker_edit, "No output file chosen yet \u2014 use the buttons on the right", setter="setPlaceholderText")
+        self.new_output_btn = localized(QPushButton(), "New file...")
         self.new_output_btn.clicked.connect(self.pick_new_output)
-        self.existing_output_btn = QPushButton(tr("Existing file..."))
+        self.existing_output_btn = localized(QPushButton(), "Existing file...")
         self.existing_output_btn.clicked.connect(self.pick_existing_output)
 
         # Settings-level, not part of the per-run flow: which file's
         # structure "New file" copies from. Defaults to the bundled real
         # tracker; override persists via Memory.schema_source until changed
         # again (decision for the user, 2026-12-19).
-        self.schema_source_btn = QPushButton(tr("Change schema source..."))
-        self.schema_source_btn.setToolTip(tr("Advanced: which file's sheet/table layout 'New file' copies "
+        self.schema_source_btn = localized(QPushButton(), "Change schema source...")
+        localized(self.schema_source_btn, "Advanced: which file's sheet/table layout 'New file' copies "
             "when creating a fresh output. Defaults to the built-in tracker "
             "schema; only change this if you have a different, reshaped "
-            "template to use instead."))
+            "template to use instead.", setter="setToolTip")
         self.schema_source_btn.clicked.connect(self.pick_schema_source)
 
-        build = QPushButton(tr("2. Build review"))
+        build = localized(QPushButton(), "2. Build review")
         build.setIcon(icons.validate())
         build.clicked.connect(self.build)
 
         self.filter = QComboBox()
-        self.filter.addItems([tr("All flags"), tr("Only flagged"), tr("History only"), tr("Not in tracker")])
+        self.filter.addItems([tr(key) for key in FILTER_LABELS])
         self.filter.currentIndexChanged.connect(self.refresh_table)
-        select_all = QPushButton(tr("Select all shown"))
+        select_all = localized(QPushButton(), "Select all shown")
         select_all.clicked.connect(lambda: self.set_all_shown(True))
-        select_none = QPushButton(tr("Select none"))
+        select_none = localized(QPushButton(), "Select none")
         select_none.clicked.connect(lambda: self.set_all_shown(False))
-        self.exclude_dups = QCheckBox(tr("Exclude all duplicates"))
+        self.exclude_dups = localized(QCheckBox(), "Exclude all duplicates")
         self.exclude_dups.setChecked(True)
         self.exclude_dups.toggled.connect(self.toggle_duplicates)
-        edit_btn = QPushButton(tr("Edit field..."))
+        edit_btn = localized(QPushButton(), "Edit field...")
         edit_btn.clicked.connect(self.edit_field)
-        text_btn = QPushButton(tr("Resolve text..."))
+        text_btn = localized(QPushButton(), "Resolve text...")
         text_btn.clicked.connect(self.resolve_text)
-        merge_btn = QPushButton(tr("4. Merge selected into output"))
+        merge_btn = localized(QPushButton(), "4. Merge selected into output")
         merge_btn.setIcon(icons.export_excel())
         merge_btn.clicked.connect(self.merge)
 
         tracker_row = QHBoxLayout()
-        tracker_row.addWidget(QLabel(tr("Output file:")))
+        tracker_row.addWidget(localized(QLabel(), "Output file:"))
         tracker_row.addWidget(self.tracker_edit)
         tracker_row.addWidget(self.new_output_btn)
         tracker_row.addWidget(self.existing_output_btn)
@@ -312,7 +328,7 @@ class ReviewTab(QWidget):
             top.addWidget(w)
         top.addStretch(1)
         tools = QHBoxLayout()
-        guide_btn = QPushButton(tr("Flag guide (F1)"))
+        guide_btn = localized(QPushButton(), "Flag guide (F1)")
         guide_btn.setProperty("secondary", True)
         guide_btn.clicked.connect(lambda: FlagGuideDialog(self.window()).exec())
         for w in (select_all, select_none, edit_btn, text_btn, guide_btn):
@@ -324,11 +340,11 @@ class ReviewTab(QWidget):
         self.table.itemChanged.connect(self._on_selection_item_changed)
         self.table.cellDoubleClicked.connect(lambda _r, _c: self.open_pdf())
 
-        self.result = QTextEdit(readOnly=True)
+        self.result = PlainLog(readOnly=True)
 
         guide = _step_label(
-            "2-4", tr("Choose output, review, and merge"),
-            tr("First choose where the results go: <b>New file</b> creates a "
+            "2-4", "Choose output, review, and merge",
+            "First choose where the results go: <b>New file</b> creates a "
             "fresh Excel file with the exact same layout as the real "
             "tracker, at a location you pick. <b>Existing file</b> lets you "
             "point at any file already in that format \u2014 a file from an "
@@ -347,9 +363,9 @@ class ReviewTab(QWidget):
             "\u201cMerge selected into output\u201d. This only fills blank cells "
             "or adds new rows \u2014 it never overwrites a cell that already "
             "has a different value; those are reported instead, never "
-            "silently changed."))
+            "silently changed.")
 
-        pdf_btn = QPushButton(tr("Review PDF"))
+        pdf_btn = localized(QPushButton(), "Review PDF")
         pdf_btn.clicked.connect(self.open_pdf)
         tools.insertWidget(0, pdf_btn)
         self.pdf_window = None
@@ -367,20 +383,20 @@ class ReviewTab(QWidget):
         lower_lay.addWidget(self.result)
 
         self.sections = SectionArea()
-        self.sections.add_section("guide", tr("Instructions"), guide)
-        self.sections.add_section("output", tr("Output file"), output)
-        self.sections.add_section("actions", tr("Tools"), actions)
-        self.sections.add_section("table", tr("Samples"), self.table, scroll=False)
-        self.sections.add_section("log", tr("Merge and log"), lower)
+        localized(self.sections.add_section("guide", "", guide), "Instructions", setter="setWindowTitle")
+        localized(self.sections.add_section("output", "", output), "Output file", setter="setWindowTitle")
+        localized(self.sections.add_section("actions", "", actions), "Tools", setter="setWindowTitle")
+        localized(self.sections.add_section("table", "", self.table, scroll=False), "Samples", setter="setWindowTitle")
+        localized(self.sections.add_section("log", "", lower), "Merge and log", setter="setWindowTitle")
         self.sections.set_default([180, 60, 100, 320, 160])
 
         # hidden sections are brought back from this menu
         menu = QMenu(self)
         for dock in self.sections.docks:
             menu.addAction(dock.toggleViewAction())
-        sections_btn = QPushButton(tr("Sections"))
+        sections_btn = localized(QPushButton(), "Sections")
         sections_btn.setMenu(menu)
-        reset_btn = QPushButton(tr("Reset layout"))
+        reset_btn = localized(QPushButton(), "Reset layout")
         reset_btn.clicked.connect(self.reset_layout)
         self.reset_btn = reset_btn
         bar = QHBoxLayout()
@@ -429,7 +445,7 @@ class ReviewTab(QWidget):
             self.tracker_edit.clear()
             self.reset_review()
             self.result.append(tr("STOPPED (new file): {msg}\nNo output file is selected now. "
-                                  "Choose a different name.").format(msg=exc))
+                                  "Choose a different name.").format(msg=explain_error(exc)))
             return
         self.reset_review()
         self.tracker_edit.setText(path)
@@ -478,7 +494,7 @@ class ReviewTab(QWidget):
             # A rejected tracker must not leave old selectable rows paired
             # with new case indices, or actionable stale review data.
             self.reset_review()
-            self.result.append(tr("STOPPED: {msg}").format(msg=exc) + "\n" + traceback.format_exc(limit=2))
+            self.result.append(tr("STOPPED: {msg}").format(msg=explain_error(exc)) + "\n" + traceback.format_exc(limit=2))
             return
         self.cases, self.memory, self.items = cases, memory, items
         duplicates = sum(it.is_duplicate for it in self.items)
@@ -530,6 +546,30 @@ class ReviewTab(QWidget):
         finally:
             blocker.unblock()
 
+    def retranslate(self):
+        # Preserve model identity, selected rows and filter index while showing
+        # translated values. No review rebuild or disk read occurs.
+        selected = [(index.row(), index.column()) for index in self.table.selectionModel().selectedIndexes()]
+        current = (self.table.currentRow(), self.table.currentColumn())
+        scroll = (self.table.horizontalScrollBar().value(), self.table.verticalScrollBar().value())
+        with QSignalBlocker(self.filter):
+            for i, key in enumerate(FILTER_LABELS):
+                self.filter.setItemText(i, tr(key))
+        self.table.setHorizontalHeaderLabels([tr(c) for c in COLUMNS])
+        self.refresh_table()
+        from PySide6.QtCore import QItemSelectionModel
+        selection = self.table.selectionModel()
+        selection.clearSelection()
+        if 0 <= current[0] < self.table.rowCount():
+            selection.setCurrentIndex(self.table.model().index(*current), QItemSelectionModel.NoUpdate)
+        for row, column in selected:
+            if row < self.table.rowCount():
+                selection.select(self.table.model().index(row, column), QItemSelectionModel.Select)
+        self.table.horizontalScrollBar().setValue(scroll[0])
+        self.table.verticalScrollBar().setValue(scroll[1])
+        if self.pdf_window is not None and hasattr(self, "_preview_lab_id"):
+            self.pdf_window.setWindowTitle(f"{tr('Review PDF')} - {self._preview_lab_id}")
+
     def _on_selection_item_changed(self, item):
         """Keep ReviewItem.selected authoritative for checkbox changes only."""
         if item is None or item.column() != 0:
@@ -572,14 +612,15 @@ class ReviewTab(QWidget):
         try:
             png = render_page(self.root(), it.archive_path, it.page)
         except Exception as exc:  # noqa: BLE001
-            self.result.append(tr("Preview failed: {msg}").format(msg=exc))
+            self.result.append(tr("Preview failed: {msg}").format(msg=explain_error(exc)))
             return
         if self.pdf_window is None:
             self.pdf_window = PdfWindow(self)
             self._restore_pdf_geometry()
         pix = QPixmap()
         pix.loadFromData(png, "PNG")
-        self.pdf_window.setWindowTitle(f"{tr('Review PDF')} - {it.lab_id}")
+        self._preview_lab_id = it.lab_id
+        self.pdf_window.setWindowTitle(f"{tr('Review PDF')} - {self._preview_lab_id}")
         self.pdf_window.image.set_image(pix)
         self.pdf_window.show()
         self.pdf_window.raise_()
@@ -723,46 +764,50 @@ class MainWindow(QMainWindow):
         # Shared across sections: the matrix shows the whole process.
         self.matrix_state = MatrixState()
         self.setWindowTitle(APP_NAME)
-        help_menu = self.menuBar().addMenu(tr("Help"))
-        about_action = QAction(tr("About {app}").format(app=APP_NAME), self)
+        help_menu = localized(self.menuBar().addMenu(""), "Help", setter="setTitle")
+        about_action = localized(QAction(self), "About {app}", app=APP_NAME)
         about_action.triggered.connect(self.show_about)
-        guide_action = QAction(tr("Flag guide"), self)
+        guide_action = localized(QAction(self), "Flag guide")
         guide_action.setShortcut("F1")
         guide_action.triggered.connect(lambda: FlagGuideDialog(self).exec())
         help_menu.addAction(guide_action)
         help_menu.addAction(about_action)
         lang_menu = self.menuBar().addMenu("Language / \u0632\u0628\u0627\u0646")
         group = QActionGroup(self)
+        self.language_actions = {}
         for code, name in LANGUAGES.items():
             action = QAction(name, self, checkable=True)
             action.setChecked(code == language())
             action.triggered.connect(lambda _checked, c=code: self.choose_language(c))
+            self.language_actions[code] = action
             group.addAction(action)
             lang_menu.addAction(action)
         self.root_edit = QLineEdit(str(_app_root()))
         self.root_edit.setReadOnly(True)
-        pick = QPushButton(tr("Change folder..."))
+        self.root_edit.setLayoutDirection(Qt.LeftToRight)
+        self.root_edit.setAlignment(Qt.AlignLeft)
+        pick = localized(QPushButton(), "Change folder...")
         pick.clicked.connect(self.pick_root)
         head = QHBoxLayout()
-        head.addWidget(QLabel(tr("Working folder:")))
+        head.addWidget(localized(QLabel(), "Working folder:"))
         head.addWidget(self.root_edit)
         head.addWidget(pick)
-        intro = Foldable(
-            tr("How this app works"),
-            tr("Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
+        intro = _intro_fold(
+            "How this app works",
+            "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
             "Archive, then <b>2-4. Review</b> checks and merges them into "
             "the tracker. The working folder is where Inbox/Archive/config "
-            "live \u2014 it defaults to the folder this app is in."),
+            "live \u2014 it defaults to the folder this app is in.",
         )
-        tabs = QTabWidget()
+        tabs = self.tabs = QTabWidget()
         tabs.setObjectName("sections")
         tabs.tabBar().setExpanding(False)
         tabs.tabBar().setCursor(Qt.PointingHandCursor)
         self.review = ReviewTab(self.root_edit)
         organize_tab = OrganizeTab(self.root_edit)
         organize_tab.started_over.connect(self.review.reset_review)
-        tabs.addTab(_scrollable(organize_tab), tr("1. Organize"))
-        tabs.addTab(self.review, tr("2-4. Review && Merge"))
+        tabs.addTab(_scrollable(organize_tab), tr(TAB_LABELS[0]))
+        tabs.addTab(self.review, tr(TAB_LABELS[1]))
         central = QWidget()
         lay = QVBoxLayout(central)
         lay.addWidget(intro)
@@ -811,14 +856,25 @@ class MainWindow(QMainWindow):
         AboutDialog(self).exec()
 
     def choose_language(self, code: str):
-        save_setting(_first_run_marker(), "language", code)
-        if code != language():
-            # said in the language being switched to as well, so it can be read
-            QMessageBox.information(
-                self, "Language / \u0632\u0628\u0627\u0646",
-                "Restart the app to apply.\n\u0628\u0631\u0627\u06cc \u0627\u0639\u0645\u0627\u0644\u060c "
-                "\u0628\u0631\u0646\u0627\u0645\u0647 \u0631\u0627 \u062f\u0648\u0628\u0627\u0631\u0647 "
-                "\u0627\u062c\u0631\u0627 \u06a9\u0646\u06cc\u062f.")
+        if not isinstance(code, str) or code not in LANGUAGES:
+            return
+        try:
+            save_setting(_first_run_marker(), "language", code)
+        except OSError as exc:
+            self.language_actions[language()].setChecked(True)
+            QMessageBox.warning(self, "Language / زبان",
+                                tr("Could not save the language preference.") + "\n" + explain_error(exc))
+            return
+        if code == language():
+            return
+        from oilapp.ui import theme
+        set_language(code)
+        self.language_actions[code].setChecked(True)
+        theme.apply(QApplication.instance(), code)
+        retranslate_tree(self)
+        for i, key in enumerate(TAB_LABELS):
+            self.tabs.setTabText(i, tr(key))
+        self.review.retranslate()
 
     def pick_root(self):
         path = QFileDialog.getExistingDirectory(self, tr("OilApp folder"), self.root_edit.text())
@@ -942,7 +998,7 @@ def main():
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    set_language(read_settings(_first_run_marker()).get("language", "en"))
+    set_language(startup_language(read_settings(_first_run_marker()), QLocale.system().name()))
     theme.apply(app, language())
     icon_path = ROOT / "assets" / "icon.png"
     if icon_path.exists():
