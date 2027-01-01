@@ -510,8 +510,7 @@ def test_reset_and_tracker_change_discard_old_selection(tmp_path, monkeypatch):
     root = Path(tab.root_edit.text())
     out = derive_blank_template(TRACKER, tmp_path / "new-output.xlsx")
     case = _case()
-    tab.cases = [case]
-    tab.memory = Memory(root)
+    tab.tracker_edit.setText(str(out))
     tab._build_done([case], root, out)
     current = next(it for it in tab.items if not it.is_history)
     history = next(it for it in tab.items if it.is_history)
@@ -606,10 +605,10 @@ def test_merge_uses_authoritative_selection_for_hidden_and_visible_rows(tmp_path
 
     tab = ReviewTab(QLineEdit(str(root)))
     tab.tracker_edit.setText(str(out))
-    tab.items = items
-    tab.cases = cases
-    tab.memory = Memory(root)
-    tab.refresh_table()
+    tab._build_done(cases, root, out)
+    by_key = {(it.case_index, it.sample_index): it for it in tab.items}
+    case1_current, case1_history = by_key[(0, 0)], by_key[(0, 1)]
+    case2_current, case2_history = by_key[(1, 0)], by_key[(1, 1)]
 
     _set_checked(tab, case1_current, False)  # deliberate exclusion
     _set_checked(tab, case1_history, True)   # deliberate history approval
@@ -635,3 +634,176 @@ def test_merge_uses_authoritative_selection_for_hidden_and_visible_rows(tmp_path
     assert {row["Lab ID"] for row in log} == {"12340002", "56780001"}
     assert "12340001" not in {row["Lab ID"] for row in oil}
     assert "56780002" not in {row["Lab ID"] for row in oil}
+
+
+# P0 workflow invariants (drive actual widgets and production completion paths).
+def _ready_tab(tmp_path, *, flags=None):
+    tab = _tab(tmp_path)
+    root = tab.root()
+    out = derive_blank_template(TRACKER, tmp_path / "p0.xlsx")
+    tab.tracker_edit.setText(str(out))
+    tab._build_done([_case(flags=flags)], root, out)
+    assert tab.merge_btn.isEnabled()
+    return tab, out
+
+
+def test_p0_workspace_switch_clears_review_preview_memory_and_output(tmp_path, monkeypatch):
+    import oilapp.ui.main_window as mw
+
+    tab, out = _ready_tab(tmp_path)
+    old_root = tab.root()
+    Memory(old_root).set_tracker_path(out)
+    other_root = tmp_path / "other"
+    other_root.mkdir()
+    other_out = derive_blank_template(TRACKER, tmp_path / "other.xlsx")
+    Memory(other_root).set_tracker_path(other_out)
+    tab.result.append("old workspace log")
+    monkeypatch.setattr(mw, "render_page", lambda *a: (ROOT / "assets/icon.png").read_bytes())
+    tab.table.selectRow(0)
+    tab.open_pdf()
+    preview = tab.pdf_window
+    assert preview is not None
+    old_generation = tab._generation
+    tab.root_edit.setText(str(other_root))
+    assert tab.tracker_edit.text() == str(other_out)
+    assert tab.items == tab.cases == tab._row_items == []
+    assert tab.memory is None and tab.pdf_window is None
+    assert not preview.isVisible() and preview.image._source is None
+    assert not tab.merge_btn.isEnabled()
+    assert "old workspace log" not in tab.result.toPlainText()
+    tab._build_done([_case()], old_root, out, old_generation)
+    assert not tab.items
+    tab.root_edit.setText(str(tmp_path / "no-memory"))
+    assert not tab.tracker_edit.text()
+    assert not tab.build_btn.isEnabled()
+
+
+@pytest.mark.parametrize("outcome", ["failure", "cancelled", "late_success"])
+def test_p0_rebuild_invalidates_before_worker_and_never_restores_stale_rows(tmp_path, monkeypatch, outcome):
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    tab, out = _ready_tab(tmp_path)
+
+    def run(dialog, fn, done, fail, **kwargs):
+        assert kwargs["discard_cancelled_result"]
+        assert not tab.items and tab.memory is None
+        assert not tab.merge_btn.isEnabled() and not tab.build_btn.isEnabled()
+        if outcome == "late_success":
+            # Change output during a pending build; reject the old callback.
+            tab.tracker_edit.clear()
+            done([_case()])
+        else:
+            fail(outcome)
+
+    monkeypatch.setattr(ProgressDialog, "run", run)
+    tab.build()
+    assert tab.items == tab.cases == tab._row_items == []
+    assert tab.memory is None and not tab.merge_btn.isEnabled()
+    before = out.read_bytes()
+    tab.merge()
+    assert out.read_bytes() == before
+
+
+def test_p0_case_edit_propagates_to_hidden_sibling_and_preserves_selection(tmp_path, monkeypatch):
+    import oilapp.ui.main_window as mw
+
+    tab, out = _ready_tab(tmp_path, flags=["UNMAPPED_GLYPH"])
+    current, history = tab.items
+    tab.filter.setCurrentIndex(2)
+    tab.table.selectRow(0)
+    monkeypatch.setattr(mw.QInputDialog, "getItem", lambda *a, **k: (mw.tr("device_name"), True))
+    monkeypatch.setattr(mw.QInputDialog, "getText", lambda *a, **k: ("Case correction", True))
+    tab.resolve_text()
+    assert current.overrides == history.overrides == {"device_name": "Case correction"}
+    assert current.selected and not history.selected
+    timer = _auto_close_progress_dialogs()
+    try:
+        tab.merge()
+    finally:
+        timer.stop()
+    oil = read_rows(out, "Oil samples", 3)[1]
+    assert [row["Lab ID"] for row in oil] == [current.lab_id]
+    assert oil[0]["Equipment description"].startswith("Case correction")
+    assert not tab.items and not tab.merge_btn.isEnabled()
+
+
+def test_p0_conflict_confirmation_and_merge_gating(tmp_path, monkeypatch):
+    import oilapp.ui.main_window as mw
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    tab, out = _ready_tab(tmp_path)
+    current, history = tab.items
+    current.overrides["device_name"] = "A"
+    history.overrides["device_name"] = "B"
+    before = out.read_bytes()
+    monkeypatch.setattr(ProgressDialog, "run", lambda *a, **k: pytest.fail("Unexpected write"))
+    tab.merge()
+    assert "Conflicting corrections" in tab.result.toPlainText()
+    assert out.read_bytes() == before
+    tab.table.selectRow(0)
+    monkeypatch.setattr(mw.QInputDialog, "getItem", lambda *a, **k: (mw.tr("device_name"), True))
+    monkeypatch.setattr(mw.QInputDialog, "getText", lambda *a, **k: ("C", True))
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a, **k: mw.QMessageBox.No)
+    tab.edit_field()
+    assert current.overrides["device_name"] == "A" and history.overrides["device_name"] == "B"
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a, **k: mw.QMessageBox.Yes)
+    tab.edit_field()
+    assert current.overrides == history.overrides == {"device_name": "C"}
+    tab.filter.setCurrentIndex(0)
+    tab.set_all_shown(False)
+    assert not tab.merge_btn.isEnabled()
+    tab.merge()
+    assert out.read_bytes() == before
+    tab.filter.setCurrentIndex(2)
+    _set_checked(tab, history, True)
+    tab.filter.setCurrentIndex(1)  # empty visible table, history still selected
+    assert tab.merge_btn.isEnabled()
+    tab.tracker_edit.clear()
+    assert not tab.merge_btn.isEnabled() and not tab.items
+
+
+def test_p0_archive_mutation_invalidates_review_even_when_organize_fails(tmp_path, monkeypatch):
+    from oilapp.ui.main_window import OrganizeTab
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    tab, _ = _ready_tab(tmp_path)
+    organize = OrganizeTab(tab.root_edit)
+    organize.archive_changing.connect(tab.reset_review)
+    def run(dialog, fn, done, fail):
+        assert not tab.items and not tab.merge_btn.isEnabled()
+        fail("partial archive operation")
+    monkeypatch.setattr(ProgressDialog, "run", run)
+    organize.run_organize()
+    assert tab.memory is None and not tab.cases
+    assert "partial archive operation" in organize.log.toPlainText()
+
+
+def test_p0_cancel_requested_before_success_delivery_discards_build_result(tmp_path):
+    from types import SimpleNamespace
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    _app()
+    dialog = ProgressDialog("Build review")
+    dialog._discard_cancelled_result = True
+    dialog._worker = SimpleNamespace(cancel_requested=True)
+    results, failures = [], []
+    dialog._on_done = results.append
+    dialog._on_fail = failures.append
+    dialog._ok([_case()])
+    assert results == [] and len(failures) == 1
+
+
+def test_p0_merge_failure_disables_retry_until_rebuilt(tmp_path, monkeypatch):
+    from oilapp.ui.progress_dialog import ProgressDialog
+
+    tab, out = _ready_tab(tmp_path)
+    def run(dialog, fn, done, fail):
+        assert not tab.merge_btn.isEnabled() and not tab.build_btn.isEnabled()
+        assert not tab.new_output_btn.isEnabled()
+        fail("write stopped")
+    monkeypatch.setattr(ProgressDialog, "run", run)
+    before = out.read_bytes()
+    tab.merge()
+    assert not tab.items and not tab.merge_btn.isEnabled()
+    assert tab.build_btn.isEnabled() and tab.new_output_btn.isEnabled()
+    assert out.read_bytes() == before

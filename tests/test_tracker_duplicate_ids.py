@@ -163,6 +163,7 @@ def test_failed_review_rebuild_cannot_mix_old_items_with_new_cases(tracker, tmp_
     root.mkdir()
     tab = ReviewTab(QLineEdit(str(root)))
     try:
+        tab.tracker_edit.setText(str(tracker))
         tab._build_done([_case()], root, tracker)
         assert tab.items and tab.cases
         _set_id(tracker, 6, "65040189")

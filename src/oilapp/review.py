@@ -271,18 +271,26 @@ def apply_overrides(case: dict, overrides: dict) -> tuple[dict, list]:
     return out, unapplied
 
 
-def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None, progress=None,
-                exclude_duplicates: bool = True):
-    """Merge the selected items in one write.
+def case_overrides(items, case_index):
+    """Combine corrections for one case, independently of sample selection.
 
-    exclude_duplicates: rows marked as duplicates are never written. Either way,
-    each Lab ID is written from one copy only, so copies cannot contradict.
-    Only checked, eligible ReviewItems are candidates; each selected case carries
-    the exact sample positions approved for writing.
-
-    The tracker is backed up once and saved once (tracker.merge_groups). Returns a list of
-    (serial, archive_path, MergeReport) tuples.
+    A correction belongs to the PDF's top block, not to an individual sample.
+    Never silently choose between contradictory values from sibling rows.
     """
+    combined = {}
+    for item in items:
+        if item.case_index != case_index:
+            continue
+        for key, value in item.overrides.items():
+            if key in combined and combined[key] != value:
+                raise ValueError(tr("Conflicting corrections for {field} in case {case}. Correct the field before merging.").format(
+                    field=tr(key), case=display_number(case_index + 1)))
+            combined[key] = value
+    return combined
+
+
+def merge_owners(items, exclude_duplicates=True):
+    """The exact selected sample identity that may write each Lab ID."""
     def usable(it):
         return not (exclude_duplicates and it.is_duplicate)
 
@@ -299,6 +307,39 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
                      key=lambda i: (i.is_duplicate, i.is_history)):
         owner.setdefault(it.lab_id, (it.case_index, it.sample_index))
 
+    return owner
+
+
+def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Memory = None, progress=None,
+                exclude_duplicates: bool = True):
+    """Merge the selected items in one write.
+
+    exclude_duplicates: rows marked as duplicates are never written. Either way,
+    each Lab ID is written from one copy only, so copies cannot contradict.
+    Only checked, eligible ReviewItems are candidates; each selected case carries
+    the exact sample positions approved for writing.
+
+    The tracker is backed up once and saved once (tracker.merge_groups). Returns a list of
+    (serial, archive_path, MergeReport) tuples.
+    """
+    owner = merge_owners(items, exclude_duplicates)
+
+    def writable(it):
+        return it.selected and not (exclude_duplicates and it.is_duplicate)
+
+    # Preflight all participating cases before opening or backing up the
+    # workbook. Corrections from another case (even the same Lab ID) never
+    # enter the winning case.
+    effective = {}
+    for case_index, _ in owner.values():
+        if case_index not in effective:
+            case = cases[case_index]
+            eff, unapplied = apply_overrides(case, case_overrides(items, case_index))
+            if unapplied:
+                raise ValueError(tr("Correction fields not present in case {case}: {fields}").format(
+                    case=display_number(case_index + 1), fields=", ".join(map(tr, unapplied))))
+            effective[case_index] = eff
+
     groups = {}
     for it in items:
         # Only the reviewer's selection decides. A selected current sample already in
@@ -309,7 +350,7 @@ def merge_items(items, cases, tracker_copy: Path, backups_dir: Path, memory: Mem
         if owner.get(it.lab_id) != (it.case_index, it.sample_index):
             continue
         case = cases[it.case_index]
-        eff, _ = apply_overrides(case, it.overrides)
+        eff = dict(effective[it.case_index])
         key = (case["_serial"], case["_archive_path"])
         by_idx = groups.setdefault(key, {})
         selected_indexes = {it.sample_index}

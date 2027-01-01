@@ -59,7 +59,7 @@ from oilapp.ui.review_layout import (
     restore_widget_geometry,
 )
 from oilapp.organizer import organize, start_over
-from oilapp.review import Memory, build_items, extract, merge_items, render_page
+from oilapp.review import Memory, build_items, case_overrides, extract, merge_items, merge_owners, render_page
 from oilapp.tracker import derive_blank_template
 
 COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides"]
@@ -137,11 +137,13 @@ def merge_summary(reports, items, exclude_duplicates) -> list:
 
 class OrganizeTab(QWidget):
     started_over = Signal()
+    archive_changing = Signal()
 
     def __init__(self, root_edit: QLineEdit):
         super().__init__()
         self.root_edit = root_edit
         self.log = PlainLog(readOnly=True)
+        self.root_edit.textChanged.connect(self.log.clear)
 
         pick_files = localized(QPushButton(), "Add PDF files...")
         pick_files.setIcon(icons.import_pdf())
@@ -220,6 +222,7 @@ class OrganizeTab(QWidget):
         from oilapp.ui.progress_dialog import ProgressDialog
 
         root = self.root()
+        self.archive_changing.emit()
         ProgressDialog(tr("Organize Inbox"), self, getattr(self.window(), "matrix_state", None)).run(
             lambda emit: organize(root, progress=emit),
             self._organize_done,
@@ -234,6 +237,7 @@ class OrganizeTab(QWidget):
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
+        self.archive_changing.emit()
         try:
             names = start_over(self.root())
         except Exception as exc:  # noqa: BLE001
@@ -267,6 +271,9 @@ class ReviewTab(QWidget):
         self.cases = []
         self.memory = None
         self._row_items = []
+        self._generation = 0
+        self._review_context = None
+        self._busy = False
 
         # Output file: New (derive_blank_template at a path the user picks)
         # or Existing (any already-existing output, including the real
@@ -408,29 +415,106 @@ class ReviewTab(QWidget):
         lay.addLayout(bar)
         lay.addWidget(self.sections, 1)
 
+        self.build_btn, self.merge_btn = build, merge_btn
+        self._row_controls = (self.filter, self.exclude_dups, select_all, select_none,
+                              edit_btn, text_btn, pdf_btn, self.table)
+        self._row_action_buttons = (edit_btn, pdf_btn)
+        self.resolve_btn = text_btn
+        self._output_controls = (self.new_output_btn, self.existing_output_btn,
+                                 self.schema_source_btn)
+        self.table.itemSelectionChanged.connect(self._update_actions)
+        self.root_edit.textChanged.connect(self._workspace_changed)
+        self.tracker_edit.textChanged.connect(self.reset_review)
         self._load_remembered_tracker()
+        self._update_actions()
 
     def root(self) -> Path:
         return Path(self.root_edit.text())
 
+    def _context(self):
+        return (self.root().resolve(),
+                Path(self.tracker_edit.text()).resolve() if self.tracker_edit.text() else None)
+
     def _load_remembered_tracker(self):
-        """Fills the output path from Memory on startup as a DEFAULT only
-        (last path used), never forced -- the user still chooses New or
-        Existing explicitly every time before Build."""
-        mem = Memory(self.root())
-        path = mem.tracker_path()
-        if path:
-            self.tracker_edit.setText(str(path))
+        """Offer only the current workspace's remembered output."""
+        try:
+            path = Memory(self.root()).tracker_path()
+            if path:
+                self.tracker_edit.setText(str(path))
+        except Exception as exc:  # a damaged memory file must not revive old state
+            self.result.append(tr("STOPPED: {msg}").format(msg=explain_error(exc)))
+
+    def _workspace_changed(self):
+        self.reset_review()
+        self.tracker_edit.clear()
+        self.result.clear()
+        matrix = getattr(self.window(), "matrix_state", None)
+        if matrix is not None:
+            matrix.reset()
+        self._load_remembered_tracker()
+        self._update_actions()
+
+    def _clear_preview(self):
+        if self.pdf_window is not None:
+            self.pdf_geometry = encode(self.pdf_window.saveGeometry())
+            self.pdf_window.close()
+            self.pdf_window.image._source = None
+            self.pdf_window.image.clear()
+            self.pdf_window.deleteLater()
+            self.pdf_window = None
+        self._preview_lab_id = None
 
     def reset_review(self):
-        """The rows shown belong to one output file; drop them when it changes."""
-        self.items, self.cases = [], []
+        """Invalidate the entire review, including in-flight build results."""
+        self._generation += 1
+        self._review_context = None
+        self.items, self.cases, self.memory = [], [], None
+        self._clear_preview()
         self.refresh_table()
+        self._update_actions()
+
+    def _eligible(self):
+        return any(it.selected and not (self.exclude_dups.isChecked() and it.is_duplicate)
+                   for it in self.items)
+
+    def _can_merge(self):
+        return (not self._busy and self._review_context is not None
+                and self._review_context == self._context()
+                and self._review_context[1] is not None
+                and self._review_context[1].is_file()
+                and self.memory is not None and self._eligible())
+
+    def _update_actions(self):
+        if not hasattr(self, "build_btn"):
+            return
+        output = self._context()[1]
+        self.build_btn.setEnabled(not self._busy and output is not None and output.is_file())
+        self.merge_btn.setEnabled(self._can_merge())
+        for control in self._output_controls:
+            control.setEnabled(not self._busy)
+        for control in self._row_controls:
+            control.setEnabled(not self._busy and bool(self.items))
+        selected = self._selected_item()
+        for button in self._row_action_buttons:
+            button.setEnabled(not self._busy and selected is not None)
+        self.resolve_btn.setEnabled(not self._busy and selected is not None and selected.needs_text)
+
+    def _selected_item(self):
+        rows = self.table.selectionModel().selectedRows() or self.table.selectionModel().selectedIndexes()
+        if rows and 0 <= rows[0].row() < len(self._row_items):
+            return self._row_items[rows[0].row()]
+        return None
+
+    def _set_busy(self, busy):
+        self._busy = busy
+        self._update_actions()
 
     def pick_new_output(self):
         """Create a brand-new output file with the real schema (derived from
         the bundled tracker, or the user's own schema-source override) at a
         path the user picks, then use it as the output for this session."""
+        if self._busy:
+            return
         path, _ = QFileDialog.getSaveFileName(self, tr("Create new output file"), "", tr("Excel (*.xlsx)"))
         if not path:
             return
@@ -455,6 +539,8 @@ class ReviewTab(QWidget):
     def pick_existing_output(self):
         """Point at any already-existing output file -- a prior run's file,
         or the real hand-maintained tracker -- to merge into."""
+        if self._busy:
+            return
         path, _ = QFileDialog.getOpenFileName(self, tr("Existing output file (.xlsx)"), "", tr("Excel (*.xlsx)"))
         if path:
             self.tracker_edit.setText(path)
@@ -466,6 +552,8 @@ class ReviewTab(QWidget):
         """Settings-level: change which file's structure 'New file' copies
         from, persisted until changed again. Does not affect any output
         file already created or chosen."""
+        if self._busy:
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, tr("Schema source for new output files (.xlsx)"), "", tr("Excel (*.xlsx)"))
         if path:
@@ -473,30 +561,46 @@ class ReviewTab(QWidget):
             self.result.append(tr("Schema source for new files set to: {path}").format(path=path))
 
     def build(self):
-        root = self.root()
-        if not self.tracker_edit.text():
-            self.result.append(tr("Choose an output file first (\u201cNew file...\u201d or \u201cExisting file...\u201d above)."))
+        if self._busy:
             return
-        tracker = Path(self.tracker_edit.text())
+        # The previous result is unusable as soon as a rebuild is attempted.
+        self.reset_review()
+        root, tracker = self._context()
+        if tracker is None or not tracker.is_file():
+            self.result.append(tr("Choose an output file first (“New file...” or “Existing file...” above)."))
+            return
         from oilapp.ui.progress_dialog import ProgressDialog
 
-        ProgressDialog(tr("Build review"), self, getattr(self.window(), "matrix_state", None)).run(
-            lambda emit: extract(root, tracker_path=tracker, progress=emit),
-            lambda cases: self._build_done(cases, root, tracker),
-            lambda msg: self.result.append(tr("STOPPED: {msg}").format(msg=msg)),
-        )
+        generation = self._generation
+        self._set_busy(True)
+        try:
+            ProgressDialog(tr("Build review"), self, getattr(self.window(), "matrix_state", None)).run(
+                lambda emit: extract(root, tracker_path=tracker, progress=emit),
+                lambda cases: self._build_done(cases, root, tracker, generation),
+                lambda msg: self._build_failed(msg, generation),
+                discard_cancelled_result=True,
+            )
+        finally:
+            self._set_busy(False)
 
-    def _build_done(self, cases, root, tracker):
+    def _build_failed(self, msg, generation):
+        if generation == self._generation:
+            self.reset_review()
+            self.result.append(tr("STOPPED: {msg}").format(msg=msg))
+
+    def _build_done(self, cases, root, tracker, generation=None):
+        context = (Path(root).resolve(), Path(tracker).resolve())
+        if (generation is not None and generation != self._generation) or context != self._context():
+            return
         try:
             memory = Memory(root)
             items = build_items(cases, tracker_path=tracker, memory=memory)
         except Exception as exc:  # noqa: BLE001
-            # A rejected tracker must not leave old selectable rows paired
-            # with new case indices, or actionable stale review data.
             self.reset_review()
             self.result.append(tr("STOPPED: {msg}").format(msg=explain_error(exc)) + "\n" + traceback.format_exc(limit=2))
             return
         self.cases, self.memory, self.items = cases, memory, items
+        self._review_context = context
         duplicates = sum(it.is_duplicate for it in self.items)
         self.result.append(tr("Built review: {rows} sample rows from {cases} cases, {duplicates} duplicate(s) flagged.").format(
             rows=display_number(len(self.items)), cases=display_number(len(self.cases)),
@@ -527,6 +631,7 @@ class ReviewTab(QWidget):
                 use.setCheckState(Qt.Checked if it.selected else Qt.Unchecked)
                 if it.is_duplicate and self.exclude_dups.isChecked():
                     use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
+                use.setFlags(use.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(r, 0, use)
                 kind = tr("history") if it.is_history else tr("current")
                 overrides_text = ", ".join(f"{tr(k)}={v}" for k, v in it.overrides.items())
@@ -534,6 +639,7 @@ class ReviewTab(QWidget):
                          ", ".join(tr(flag) for flag in it.flags), overrides_text]
                 for c, text in enumerate(cells, start=1):
                     cell = QTableWidgetItem(str(text))
+                    cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
                     if c == 4 and it.flags:
                         cell.setToolTip("\n\n".join(describe(f) for f in it.flags))
                     self.table.setItem(r, c, cell)
@@ -545,6 +651,7 @@ class ReviewTab(QWidget):
             raise
         finally:
             blocker.unblock()
+        self._update_actions()
 
     def retranslate(self):
         # Preserve model identity, selected rows and filter index while showing
@@ -572,7 +679,7 @@ class ReviewTab(QWidget):
 
     def _on_selection_item_changed(self, item):
         """Keep ReviewItem.selected authoritative for checkbox changes only."""
-        if item is None or item.column() != 0:
+        if self._busy or item is None or item.column() != 0:
             return
         row = item.row()
         if row < 0 or row >= len(self._row_items) or row >= self.table.rowCount():
@@ -589,8 +696,11 @@ class ReviewTab(QWidget):
             finally:
                 blocker.unblock()
         it.selected = checked
+        self._update_actions()
 
     def toggle_duplicates(self, exclude: bool):
+        if self._busy:
+            return
         if exclude:
             for it in self.items:
                 if it.is_duplicate:
@@ -598,20 +708,24 @@ class ReviewTab(QWidget):
         self.refresh_table()
 
     def set_all_shown(self, value: bool):
+        if self._busy:
+            return
         exclude = self.exclude_dups.isChecked()
         for it in self._row_items:
             it.selected = value and not (it.is_duplicate and exclude)
         self.refresh_table()
 
     def open_pdf(self):
-        rows = self.table.selectionModel().selectedRows() or self.table.selectionModel().selectedIndexes()
-        if not rows:
+        if self._busy:
+            return
+        it = self._selected_item()
+        if it is None:
             self.result.append(tr("Select a row first."))
             return
-        it = self._row_items[rows[0].row()]
         try:
             png = render_page(self.root(), it.archive_path, it.page)
         except Exception as exc:  # noqa: BLE001
+            self._clear_preview()
             self.result.append(tr("Preview failed: {msg}").format(msg=explain_error(exc)))
             return
         if self.pdf_window is None:
@@ -663,23 +777,45 @@ class ReviewTab(QWidget):
         if self.pdf_window is not None:
             self.pdf_window.resize(*PdfWindow.DEFAULT_SIZE)
 
+    def _set_case_correction(self, it, field, value, generation):
+        if self._busy or generation != self._generation or not any(row is it for row in self.items):
+            return False
+        siblings = [row for row in self.items if row.case_index == it.case_index]
+        existing = {row.overrides[field] for row in siblings if field in row.overrides}
+        if len(existing) > 1:
+            answer = QMessageBox.question(
+                self, tr("Conflicting corrections"),
+                tr("Replace all conflicting corrections for {field} in this case with {value}?").format(
+                    field=tr(field), value=repr(value)),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes or generation != self._generation:
+                return False
+        for row in siblings:
+            row.overrides[field] = value
+        return True
+
     def edit_field(self):
         """Reviewer correction to one top-block field of the selected row's
         case (blueprint Sec. 6/11: a reviewer edit, applied only to this case
         via apply_overrides -- never written anywhere until Merge runs)."""
-        rows = self.table.selectionModel().selectedRows()
-        if not rows:
+        if self._busy:
+            return
+        generation = self._generation
+        it = self._selected_item()
+        if it is None:
             self.result.append(tr("Select a row first."))
             return
-        it = self._row_items[rows[0].row()]
         case = self.cases[it.case_index]
         field = _choose_editable_field(self, tr("Edit field"), tr("Field to correct:"))
-        if field is None:
+        if field is None or generation != self._generation:
+            return
+        if field not in case:
+            self.result.append(tr("Correction fields not present in case {case}: {fields}").format(
+                case=display_number(it.case_index + 1), fields=tr(field)))
             return
         current = str(it.overrides.get(field, case.get(field) or ""))
         value, ok = QInputDialog.getText(self, tr("Edit field"), tr("{field}:").format(field=tr(field)), text=current)
-        if ok:
-            it.overrides[field] = value
+        if ok and self._set_case_correction(it, field, value, generation):
             self.result.append(tr("{lab_id}: override {field} = {value} (applies on Merge)").format(lab_id=it.lab_id, field=tr(field), value=repr(value)))
             self.refresh_table()
 
@@ -694,43 +830,63 @@ class ReviewTab(QWidget):
         docstring) -- saving under any other key could wrongly merge
         distinct unknown glyphs, so future occurrences are not auto-
         resolved by this action."""
-        rows = self.table.selectionModel().selectedRows()
-        if not rows:
+        if self._busy:
+            return
+        generation = self._generation
+        it = self._selected_item()
+        if it is None:
             self.result.append(tr("Select a row first."))
             return
-        it = self._row_items[rows[0].row()]
         if not it.needs_text:
             self.result.append(tr("{lab_id} has no UNMAPPED_GLYPH flag.").format(lab_id=it.lab_id))
             return
         case = self.cases[it.case_index]
         field = _choose_editable_field(self, tr("Resolve text"), tr("Field the unmapped text is in:"))
-        if field is None:
+        if field is None or generation != self._generation:
+            return
+        if field not in case:
+            self.result.append(tr("Correction fields not present in case {case}: {fields}").format(
+                case=display_number(it.case_index + 1), fields=tr(field)))
             return
         current = str(it.overrides.get(field, case.get(field) or ""))
         value, ok = QInputDialog.getText(self, tr("Resolve text"), tr("Correct text for {field}:").format(field=tr(field)), text=current)
-        if ok:
-            it.overrides[field] = value
+        if ok and self._set_case_correction(it, field, value, generation):
             self.result.append(
                 tr("{lab_id}: typed correction for {field} (this case only, not saved to memory)").format(
                     lab_id=it.lab_id, field=tr(field)))
             self.refresh_table()
 
     def merge(self):
-        tracker = Path(self.tracker_edit.text()) if self.tracker_edit.text() else None
-        if tracker is None or not tracker.exists():
-            self.result.append(tr("Choose an output file first."))
+        if not self._can_merge():
+            if not self._busy:
+                self.result.append(tr("Build a current review and select eligible samples before merging."))
+            return
+        root, tracker = self._review_context
+        items, cases, memory = self.items, self.cases, self.memory
+        exclude = self.exclude_dups.isChecked()
+        # Refuse conflicts before starting a write; keep the review editable.
+        try:
+            for index in {index for index, _ in merge_owners(items, exclude).values()}:
+                case_overrides(items, index)
+        except ValueError as exc:
+            self.result.append(tr("MERGE STOPPED: {msg}").format(msg=str(exc)))
             return
         from oilapp.ui.progress_dialog import ProgressDialog
 
-        items, cases, memory = self.items, self.cases, self.memory
-        backups = self.root() / "Backups"
-        exclude = self.exclude_dups.isChecked()
-        ProgressDialog(tr("Parse and merge"), self, getattr(self.window(), "matrix_state", None)).run(
-            lambda emit: merge_items(items, cases, tracker, backups, memory=memory, progress=emit,
-                                     exclude_duplicates=exclude),
-            lambda reports: self._merge_done(reports, items, exclude),
-            lambda msg: self.result.append(tr("MERGE STOPPED: {msg}").format(msg=msg)),
-        )
+        generation = self._generation
+        self._set_busy(True)
+        try:
+            ProgressDialog(tr("Parse and merge"), self, getattr(self.window(), "matrix_state", None)).run(
+                lambda emit: merge_items(items, cases, tracker, root / "Backups", memory=memory, progress=emit,
+                                         exclude_duplicates=exclude),
+                lambda reports: self._merge_done(reports, items, exclude) if generation == self._generation else None,
+                lambda msg: self.result.append(tr("MERGE STOPPED: {msg}").format(msg=msg)) if generation == self._generation else None,
+            )
+        finally:
+            # Even a stopped write may have changed the tracker. Rebuild
+            # before using its membership/duplicate information again.
+            self.reset_review()
+            self._set_busy(False)
 
     def _merge_done(self, reports, items=(), exclude=True):
         for serial, archive_path, rep in reports:
@@ -805,7 +961,7 @@ class MainWindow(QMainWindow):
         tabs.tabBar().setCursor(Qt.PointingHandCursor)
         self.review = ReviewTab(self.root_edit)
         organize_tab = OrganizeTab(self.root_edit)
-        organize_tab.started_over.connect(self.review.reset_review)
+        organize_tab.archive_changing.connect(self.review.reset_review)
         tabs.addTab(_scrollable(organize_tab), tr(TAB_LABELS[0]))
         tabs.addTab(self.review, tr(TAB_LABELS[1]))
         central = QWidget()
@@ -877,6 +1033,8 @@ class MainWindow(QMainWindow):
         self.review.retranslate()
 
     def pick_root(self):
+        if self.review._busy:
+            return
         path = QFileDialog.getExistingDirectory(self, tr("OilApp folder"), self.root_edit.text())
         if path:
             self.root_edit.setText(path)
