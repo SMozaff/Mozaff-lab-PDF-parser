@@ -291,6 +291,7 @@ class SampleInspection(QWidget):
         layout.addLayout(controls)
         self.comparison = QTableWidget(0, 4)
         self.comparison.setMinimumHeight(48)
+        self.comparison.setAlternatingRowColors(True)
         self.comparison.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.comparison.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.comparison.verticalHeader().hide()

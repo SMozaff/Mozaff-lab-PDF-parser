@@ -43,25 +43,25 @@ def import_pdf() -> QIcon:
     return _done(pix, p)
 
 
-def extract_data() -> QIcon:
+def extract_data(*, on_primary=False) -> QIcon:
     """Four corner brackets around three text lines (a scan/extract frame)."""
     pix, p = _canvas()
-    pen = QPen(QColor(theme.PRIMARY), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    pen = QPen(QColor(theme.SURFACE if on_primary else theme.PRIMARY), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
     for (x, y, dx, dy) in ((3, 3, 1, 1), (25, 3, -1, 1), (3, 25, 1, -1), (25, 25, -1, -1)):
         p.drawLine(QPointF(x, y + 6 * dy), QPointF(x, y))
         p.drawLine(QPointF(x, y), QPointF(x + 6 * dx, y))
-    p.setPen(QPen(QColor(theme.PRIMARY), 2.4, Qt.SolidLine, Qt.RoundCap))
+    p.setPen(QPen(QColor(theme.SURFACE if on_primary else theme.PRIMARY), 2.4, Qt.SolidLine, Qt.RoundCap))
     for y in (10, 14, 18):
         p.drawLine(QPointF(9, y), QPointF(19, y))
     return _done(pix, p)
 
 
-def validate() -> QIcon:
-    """Blue shield with a white check mark."""
+def validate(*, on_primary=False) -> QIcon:
+    """Shield and check with a light variant for the primary button."""
     pix, p = _canvas()
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(theme.PRIMARY))
+    p.setPen(QPen(QColor(theme.SURFACE), 1.8) if on_primary else Qt.NoPen)
+    p.setBrush(Qt.NoBrush if on_primary else QColor(theme.PRIMARY))
     shield = QPainterPath()
     shield.moveTo(14, 2); shield.lineTo(25, 6); shield.lineTo(25, 14)
     shield.quadTo(25, 22, 14, 27); shield.quadTo(3, 22, 3, 14)
@@ -76,7 +76,7 @@ def validate() -> QIcon:
 def export_excel() -> QIcon:
     """Green Excel tile with a white X."""
     pix, p = _canvas()
-    p.setPen(Qt.NoPen)
+    p.setPen(QPen(QColor(theme.SURFACE), 1.0))
     p.setBrush(QColor("#1D7A46"))
     p.drawRoundedRect(QRectF(3, 4, 16, 20), 2, 2)
     p.setBrush(QColor("#21A366"))

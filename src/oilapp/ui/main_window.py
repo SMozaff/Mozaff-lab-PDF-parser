@@ -48,7 +48,7 @@ from oilapp.ui.localized import bind_dynamic, localized, retranslate_tree
 from oilapp.ui.widgets import FlagGuideDialog, Foldable, PlainLog, ScaledImage, WrappingLayout
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
-from oilapp.ui import icons
+from oilapp.ui import icons, theme
 from oilapp.ui.review_layout import (
     LayoutValidationError,
     PdfWindow,
@@ -143,6 +143,7 @@ class OrganizeTab(QWidget):
         self.root_edit.textChanged.connect(self.log.clear)
 
         pick_files = localized(QPushButton(), "Add PDF files...")
+        pick_files.setProperty("secondary", True)
         pick_files.setIcon(icons.import_pdf())
         pick_files.clicked.connect(self.pick_files)
         pick_zip = localized(QPushButton(), "Add a zip of PDFs...")
@@ -153,7 +154,7 @@ class OrganizeTab(QWidget):
         pick_folder.clicked.connect(self.pick_folder)
 
         run = localized(QPushButton(), "1. Organize Inbox")
-        run.setIcon(icons.extract_data())
+        run.setIcon(icons.extract_data(on_primary=True))
         run.clicked.connect(self.run_organize)
 
         pick_row = QHBoxLayout()
@@ -284,8 +285,10 @@ class ReviewTab(QWidget):
         self.tracker_edit.setAlignment(Qt.AlignLeft)
         localized(self.tracker_edit, "No output file chosen yet \u2014 use the buttons on the right", setter="setPlaceholderText")
         self.new_output_btn = localized(QPushButton(), "New file...")
+        self.new_output_btn.setProperty("secondary", True)
         self.new_output_btn.clicked.connect(self.pick_new_output)
         self.existing_output_btn = localized(QPushButton(), "Existing file...")
+        self.existing_output_btn.setProperty("secondary", True)
         self.existing_output_btn.clicked.connect(self.pick_existing_output)
 
         # Settings-level, not part of the per-run flow: which file's
@@ -293,6 +296,7 @@ class ReviewTab(QWidget):
         # tracker; override persists via Memory.schema_source until changed
         # again (decision for the user, 2026-12-19).
         self.schema_source_btn = localized(QPushButton(), "Change schema source...")
+        self.schema_source_btn.setProperty("secondary", True)
         localized(self.schema_source_btn, "Advanced: which file's sheet/table layout 'New file' copies "
             "when creating a fresh output. Defaults to the built-in tracker "
             "schema; only change this if you have a different, reshaped "
@@ -300,7 +304,7 @@ class ReviewTab(QWidget):
         self.schema_source_btn.clicked.connect(self.pick_schema_source)
 
         build = localized(QPushButton(), "2. Build review")
-        build.setIcon(icons.validate())
+        build.setIcon(icons.validate(on_primary=True))
         build.clicked.connect(self.build)
 
         self.filter = QComboBox()
@@ -312,22 +316,29 @@ class ReviewTab(QWidget):
         self.search.textChanged.connect(self.refresh_table)
         self.selection_summary = QLabel()
         self.selection_summary.setWordWrap(True)
+        self.selection_summary.setObjectName("caption")
         select_all = localized(QPushButton(), "Select all shown")
+        select_all.setProperty("secondary", True)
         select_all.clicked.connect(lambda: self.set_all_shown(True))
         select_none = localized(QPushButton(), "Deselect shown")
+        select_none.setProperty("secondary", True)
         select_none.clicked.connect(lambda: self.set_all_shown(False))
         self.exclude_dups = localized(QCheckBox(), "Exclude all duplicates")
         self.exclude_dups.setChecked(True)
         self.exclude_dups.toggled.connect(self.toggle_duplicates)
         edit_btn = localized(QPushButton(), "Edit field...")
+        edit_btn.setProperty("secondary", True)
         edit_btn.clicked.connect(self.edit_field)
         text_btn = localized(QPushButton(), "Resolve text...")
+        text_btn.setProperty("secondary", True)
         text_btn.clicked.connect(self.resolve_text)
         merge_btn = localized(QPushButton(), "4. Merge selected into output")
         merge_btn.setIcon(icons.export_excel())
         merge_btn.clicked.connect(self.merge)
 
         tracker_row = QHBoxLayout()
+        tracker_row.setContentsMargins(4, 4, 4, 4)
+        tracker_row.setSpacing(6)
         tracker_row.addWidget(localized(QLabel(), "Output file:"))
         tracker_row.addWidget(self.tracker_edit)
         tracker_row.addWidget(self.new_output_btn)
@@ -345,6 +356,7 @@ class ReviewTab(QWidget):
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setMinimumHeight(48)
+        self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -391,6 +403,7 @@ class ReviewTab(QWidget):
             "silently changed.", expanded=False)
 
         pdf_btn = localized(QPushButton(), "Review PDF")
+        pdf_btn.setProperty("secondary", True)
         pdf_btn.clicked.connect(self._inspect_pdf)
         tools.insertWidget(0, pdf_btn)
         self.pdf_window = None
@@ -409,7 +422,10 @@ class ReviewTab(QWidget):
         output = QWidget()
         output.setLayout(tracker_row)
         actions = QWidget()
+        actions.setObjectName("reviewTools")
         actions_lay = QVBoxLayout(actions)
+        actions_lay.setContentsMargins(4, 4, 4, 4)
+        actions_lay.setSpacing(4)
         actions_lay.addLayout(top)
         actions_lay.addLayout(tools)
         actions_lay.addWidget(self.selection_summary)
@@ -426,15 +442,17 @@ class ReviewTab(QWidget):
         self.sections.tabifyDockWidget(samples_dock, guide_dock)
         self.sections.tabifyDockWidget(samples_dock, log_dock)
         samples_dock.raise_()
-        self.sections.set_default([500, 55, 105, 500, 500])
+        self.sections.set_default([500, 120, 200, 500, 500])
 
         # hidden sections are brought back from this menu
         menu = QMenu(self)
         for dock in self.sections.docks:
             menu.addAction(dock.toggleViewAction())
         sections_btn = localized(QPushButton(), "Sections")
+        sections_btn.setProperty("secondary", True)
         sections_btn.setMenu(menu)
         reset_btn = localized(QPushButton(), "Reset layout")
+        reset_btn.setProperty("secondary", True)
         reset_btn.clicked.connect(self.reset_layout)
         self.reset_btn = reset_btn
         bar = WrappingLayout()
@@ -640,11 +658,12 @@ class ReviewTab(QWidget):
         if generation == self._generation:
             self.reset_review()
             self._report_status("Review stopped. Build the review again to continue.",
-                                tr("STOPPED: {msg}").format(msg=msg))
+                                tr("STOPPED: {msg}").format(msg=msg), status="error")
 
-    def _report_status(self, heading, detail=""):
+    def _report_status(self, heading, detail="", *, status="info"):
         self._status_heading, self._status_detail = heading, detail.split("\n", 1)[0]
         self.workflow_status.setText("\n".join(part for part in (tr(heading), self._status_detail) if part))
+        theme.set_status(self.workflow_status, status)
         self.workflow_status.show()
         if detail:
             self.result.append(detail)
@@ -663,7 +682,8 @@ class ReviewTab(QWidget):
         except Exception as exc:  # noqa: BLE001
             self.reset_review()
             self._report_status("Review stopped. Build the review again to continue.",
-                                tr("STOPPED: {msg}").format(msg=explain_error(exc)) + "\n" + traceback.format_exc(limit=2))
+                                tr("STOPPED: {msg}").format(msg=explain_error(exc)) + "\n" + traceback.format_exc(limit=2),
+                                status="error")
             return
         self.cases, self.memory, self.items = cases, memory, items
         try:
@@ -675,7 +695,8 @@ class ReviewTab(QWidget):
         self._review_context = context
         duplicates = sum(it.is_duplicate for it in self.items)
         self._report_status("Review ready. Check the samples and confirm the output before merging." if items
-                            else "No samples. Organize the Inbox and build the review again.")
+                            else "No samples. Organize the Inbox and build the review again.",
+                            status="success" if items else "warning")
         self.result.append(tr("Built review: {rows} sample rows from {cases} cases, {duplicates} duplicate(s) flagged.").format(
             rows=display_number(len(self.items)), cases=display_number(len(self.cases)),
             duplicates=display_number(duplicates)))
@@ -1024,7 +1045,7 @@ class ReviewTab(QWidget):
                 case_overrides(items, index)
         except ValueError as exc:
             self._report_status("Resolve the conflicting corrections before merging.",
-                                tr("MERGE STOPPED: {msg}").format(msg=str(exc)))
+                                tr("MERGE STOPPED: {msg}").format(msg=str(exc)), status="warning")
             return
         generation = self._generation
         snapshot = [(id(it), it.selected, dict(it.overrides)) for it in items]
@@ -1044,7 +1065,7 @@ class ReviewTab(QWidget):
                 lambda reports: self._merge_done(reports, items, exclude) if generation == self._generation else None,
                 lambda msg: self._report_status(
                     "Merge stopped. Check the tracker and build a fresh review before retrying.",
-                    tr("MERGE STOPPED: {msg}").format(msg=msg)) if generation == self._generation else None,
+                    tr("MERGE STOPPED: {msg}").format(msg=msg), status="error") if generation == self._generation else None,
             )
         finally:
             # Even a stopped write may have changed the tracker. Rebuild
@@ -1129,6 +1150,7 @@ class MainWindow(QMainWindow):
         self.root_edit.setLayoutDirection(Qt.LeftToRight)
         self.root_edit.setAlignment(Qt.AlignLeft)
         pick = localized(QPushButton(), "Change folder...")
+        pick.setProperty("secondary", True)
         pick.clicked.connect(self.pick_root)
         head = QHBoxLayout()
         head.addWidget(localized(QLabel(), "Working folder:"))
