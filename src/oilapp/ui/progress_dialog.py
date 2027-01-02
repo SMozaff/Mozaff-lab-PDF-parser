@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from oilapp.progress import Cancelled, CancellableProgress
 from oilapp.i18n import display_number, explain_error, language, tr
+from oilapp.ui import theme
 from oilapp.ui.progress_matrix import MatrixState, MatrixWidget
 
 SUCCESS = {"moved", "extracted", "merged", "added"}
@@ -68,7 +69,7 @@ class ProgressDialog(QDialog):
         self.status = QLabel(tr("Starting..."))
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
-        self.status.setWordWrap(True)
+        theme.set_status(self.status, "info")
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setTextVisible(False)
@@ -80,7 +81,7 @@ class ProgressDialog(QDialog):
         for col, (key, caption) in enumerate(COUNTER_LABELS):
             grid.addWidget(QLabel(tr(caption)), 0, col)
             value = QLabel(display_number(0))
-            value.setStyleSheet("font-weight: 600;")
+            value.setProperty("counter", True)
             self._labels[key] = value
             grid.addWidget(value, 1, col)
 
@@ -88,7 +89,6 @@ class ProgressDialog(QDialog):
         mono = QFont("Monospace")
         mono.setStyleHint(QFont.Monospace)
         self.log.setFont(mono)
-        self.log.setStyleSheet("background:#0B1F44; color:#E6EEFF; border-radius:8px; padding:8px;")
 
         self.close_btn = QPushButton(tr("Close"))
         self.close_btn.setEnabled(False)
@@ -150,7 +150,8 @@ class ProgressDialog(QDialog):
             heading = tr("Finished. No files needed processing.")
         else:
             heading = tr("Finished.")
-        self._finish(heading, done=True)
+        self._finish(heading, done=True, status="error" if self._counts["failed"] else
+                     "warning" if self._counts["skipped"] else "success")
         if isinstance(extra, list):
             for line in extra:
                 self.log.appendPlainText(line)
@@ -169,16 +170,18 @@ class ProgressDialog(QDialog):
         self._worker.request_cancel()
         self.cancel_btn.setEnabled(False)
         self.status.setText(tr("Cancelling safely..."))
+        theme.set_status(self.status, "warning")
 
     def _stopped(self):
         message = tr("cancelled. Run the step again to continue where it stopped.")
-        self._finish(tr("Cancelled."))
+        self._finish(tr("Cancelled."), status="warning")
         self._on_fail(message)
 
-    def _finish(self, text: str, done: bool = False):
+    def _finish(self, text: str, done: bool = False, *, status: str = "error"):
         self._running = False
         self.cancel_btn.setEnabled(False)
         self.status.setText(text)
+        theme.set_status(self.status, status)
         self.progress.setRange(0, max(1, self._counts["total"]))
         self.progress.setValue(self._counts["completed"])
         if done:
