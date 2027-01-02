@@ -8,15 +8,15 @@ from threading import Event as ThreadEvent
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QDialog, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
+    QDialog, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout,
 )
 
 from oilapp.progress import Cancelled, CancellableProgress
 from oilapp.i18n import display_number, explain_error, language, tr
 from oilapp.ui.progress_matrix import MatrixState, MatrixWidget
 
-SUCCESS = {"moved", "extracted", "merged"}
-SKIPPED = {"duplicate", "held"}
+SUCCESS = {"moved", "extracted", "merged", "added"}
+SKIPPED = {"duplicate", "held", "skipped"}
 FAILED = {"error"}
 COUNTER_LABELS = (("total", "Total"), ("completed", "Completed"), ("successful", "Successful"),
                   ("skipped", "Held / skipped"), ("failed", "Processing errors"))
@@ -66,6 +66,13 @@ class ProgressDialog(QDialog):
 
         lay = QVBoxLayout(self)
         self.status = QLabel(tr("Starting..."))
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
+        self.status.setWordWrap(True)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.setAccessibleName(tr("Completed"))
         self.matrix = MatrixWidget(self.matrix_state)
 
         grid = QGridLayout()
@@ -96,6 +103,7 @@ class ProgressDialog(QDialog):
         buttons.addWidget(self.close_btn)
 
         lay.addWidget(self.status)
+        lay.addWidget(self.progress)
         lay.addWidget(self.matrix)
         lay.addLayout(grid)
         lay.addWidget(self.log, 1)
@@ -122,8 +130,27 @@ class ProgressDialog(QDialog):
         if self._discard_cancelled_result and self._worker.cancel_requested:
             self._stopped()
             return
-        self._finish(tr("Finished."), done=True)
-        extra = self._on_done(result)
+        self.status.setText(tr("Validating results..."))
+        try:
+            extra = self._on_done(result)
+        except Exception as exc:
+            self._bad(explain_error(exc, include_type=True))
+            return
+        if extra is False:
+            self._bad(tr("Review validation failed. Check the review log and rebuild."))
+            return
+        if not self._counts["total"]:
+            self._counts["total"] = self._counts["completed"]
+            self._labels["total"].setText(display_number(self._counts["total"]))
+        if self._counts["failed"]:
+            heading = tr("Finished with errors. Review the log before continuing.")
+        elif self._counts["skipped"]:
+            heading = tr("Finished with held or skipped files. Review the log for details.")
+        elif not self._counts["total"]:
+            heading = tr("Finished. No files needed processing.")
+        else:
+            heading = tr("Finished.")
+        self._finish(heading, done=True)
         if isinstance(extra, list):
             for line in extra:
                 self.log.appendPlainText(line)
@@ -152,6 +179,8 @@ class ProgressDialog(QDialog):
         self._running = False
         self.cancel_btn.setEnabled(False)
         self.status.setText(text)
+        self.progress.setRange(0, max(1, self._counts["total"]))
+        self.progress.setValue(self._counts["completed"])
         if done:
             self.matrix_state.advance_to(100)
             self.matrix_state.completing = True
@@ -168,12 +197,12 @@ class ProgressDialog(QDialog):
             self.status.setText(event.message.split("\n", 1)[0] if language() == "fa" else event.message)
         if event.total:
             self._counts["total"] = event.total
-            self.matrix_state.advance_to(100 * event.index / event.total if event.index else 0)
-            self.matrix.update()
+
         if event.outcome in SKIPPED | FAILED:
             self._problems.append(event)
         if event.outcome:
-            self._counts["completed"] += 1
+            if event.outcome in SUCCESS | SKIPPED | FAILED:
+                self._counts["completed"] += 1
             if event.outcome in SUCCESS:
                 self._counts["successful"] += 1
             elif event.outcome in SKIPPED:
@@ -182,6 +211,11 @@ class ProgressDialog(QDialog):
                 self._counts["failed"] += 1
         for key, label in self._labels.items():
             label.setText(display_number(self._counts[key]))
+        if self._counts["total"]:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(min(99, int(100 * self._counts["completed"] / self._counts["total"])))
+            self.matrix_state.advance_to(min(99, 100 * self._counts["completed"] / self._counts["total"]))
+            self.matrix.update()
         self.log.appendPlainText(f"[{tr(event.level.upper()):5}] {event.message}")
 
     def closeEvent(self, ev):

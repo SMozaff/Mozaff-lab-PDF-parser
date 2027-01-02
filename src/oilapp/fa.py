@@ -41,6 +41,44 @@ FA = {
     "History only": "فقط سوابق",
     "Not in tracker": "ثبت‌نشده در فایل خروجی",
     "Select all shown": "انتخاب همهٔ ردیف‌های نمایش‌داده‌شده",
+    "Search samples": "جست‌وجوی نمونه‌ها",
+    "Finished with errors. Review the log before continuing.":
+        "پردازش با خطا پایان یافت. پیش از ادامه، گزارش را بررسی کنید.",
+    "Finished with held or skipped files. Review the log for details.":
+        "پردازش پایان یافت و برخی فایل‌ها کنار گذاشته شدند. جزئیات را در گزارش ببینید.",
+    "Finished. No files needed processing.": "پردازش پایان یافت. فایلی نیاز به پردازش نداشت.",
+    "Deselect shown": "لغو انتخاب ردیف‌های نمایان",
+    "Previous page": "صفحهٔ قبل",
+    "Next page": "صفحهٔ بعد",
+    "Zoom out": "کوچک‌نمایی",
+    "Zoom in": "بزرگ‌نمایی",
+    "Fit page": "نمایش تمام صفحهٔ سند",
+    "Open separately": "باز کردن در پنجرهٔ جداگانه",
+    "{lab} · {file}": "{lab} · {file}",
+    "Page {page} of {total}": "صفحهٔ {page} از {total}",
+    "Cannot open the archived PDF. Check that the file exists and is readable.":
+        "پی‌دی‌اف بایگانی‌شده باز نشد. وجود و خوانا بودن فایل را بررسی کنید.",
+    "The sample page is missing. Rebuild the review from the archived PDF.":
+        "صفحهٔ نمونه پیدا نشد. بازبینی را از پی‌دی‌اف بایگانی‌شده دوباره بسازید.",
+    "Review stopped. Build the review again to continue.":
+        "بازبینی متوقف شد. برای ادامه، بازبینی را دوباره بسازید.",
+    "Review ready. Check the samples and confirm the output before merging.":
+        "بازبینی آماده است. پیش از ادغام، نمونه‌ها و فایل خروجی را بررسی کنید.",
+    "No samples. Organize the Inbox and build the review again.":
+        "نمونه‌ای وجود ندارد. صندوق ورودی را مرتب کنید و بازبینی را دوباره بسازید.",
+    "Resolve the conflicting corrections before merging.": "پیش از ادغام، اصلاحات متناقض را برطرف کنید.",
+    "Merge stopped. Check the tracker and build a fresh review before retrying.":
+        "ادغام متوقف شد. پیش از تلاش دوباره، فایل خروجی را بررسی و بازبینی تازه‌ای بسازید.",
+    "Merge finished. Build a fresh review before making another merge.":
+        "ادغام پایان یافت. پیش از ادغام دوباره، بازبینی تازه‌ای بسازید.",
+    "Confirm tracker merge": "تأیید ادغام در فایل خروجی",
+    "Merge": "ادغام",
+    "{total} samples will be submitted ({hidden} hidden by the current filter). "
+    "{skipped} checked samples are excluded by the duplicate rules.":
+        "{total} نمونه برای ادغام ارسال می‌شود ({hidden} نمونه با فیلتر جاری پنهان است). "
+        "طبق قواعد نمونه‌های تکراری، {skipped} نمونهٔ انتخاب‌شده کنار گذاشته می‌شود.",
+    "Total {total} · Shown {shown} · Selected {selected} · Selected but hidden {hidden}":
+        "کل {total} · نمایان {shown} · انتخاب‌شده {selected} · انتخاب‌شده و پنهان {hidden}",
     "Select none": "لغو همهٔ انتخاب‌ها",
     "Exclude all duplicates": "کنار گذاشتن همهٔ موارد تکراری",
     "Edit field...": "اصلاح اطلاعات…",
@@ -315,4 +353,22 @@ FA = {
     "Conflicting corrections": "اصلاحات متناقض",
     "Replace all conflicting corrections for {field} in this case with {value}?": "همهٔ اصلاحات متناقض فیلد «{field}» در این گزارش با {value} جایگزین شوند؟",
     "Build a current review and select eligible samples before merging.": "پیش از ادغام، فهرست بازبینی به‌روز را بسازید و نمونه‌های قابل ادغام را انتخاب کنید.",
+    "Validating results...": "در حال اعتبارسنجی نتایج…",
+    "Review validation failed. Check the review log and rebuild.": "اعتبارسنجی بازبینی انجام نشد. گزارش را بررسی و بازبینی را دوباره ایجاد کنید.",
+    "added": "افزوده شد",
+    "skipped": "رد شد",
+    "Site": "سایت",
+    "Asset code": "کد تجهیز",
+    "Sample date (Jalali)": "تاریخ نمونه‌گیری (شمسی)",
+    "Source PDF": "PDF منبع",
+    "Field": "فیلد",
+    "Extracted value": "مقدار استخراج‌شده",
+    "Existing tracker value": "مقدار موجود در فایل",
+    "Manual correction": "اصلاح دستی",
+    "Compare values": "مقایسهٔ مقادیر",
+    "Undo case corrections": "لغو اصلاحات گزارش",
+    "Remove all manual corrections for this case?": "تمام اصلاحات دستی این گزارش حذف شوند؟",
+    "Tracker comparison unavailable: {msg}": "مقایسه با فایل خروجی ممکن نیست: {msg}",
+    "Tracker values are a read-only snapshot; final merge rules still apply.": "مقادیر فایل خروجی فقط‌خواندنی و مربوط به زمان بازبینی هستند؛ قواعد نهایی ادغام همچنان اعمال می‌شوند.",
+    "Unavailable": "در دسترس نیست",
 }

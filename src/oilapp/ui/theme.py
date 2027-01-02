@@ -86,7 +86,7 @@ QCheckBox::indicator:checked {{ background: {PRIMARY}; border: 1.5px solid {PRIM
 /* Section tabs: folder-style, the selected one joins its page. */
 QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 0 10px 10px 10px; top: -1px;
     background: {BACKGROUND}; }}
-QTabBar::tab {{
+QTabWidget#sections > QTabBar::tab {{
     background: #E3ECFA;
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
@@ -99,8 +99,8 @@ QTabBar::tab {{
     min-width: 160px;
     font-weight: 600;
 }}
-QTabBar::tab:hover:!selected {{ background: #D5E5FB; }}
-QTabBar::tab:selected {{
+QTabWidget#sections > QTabBar::tab:hover:!selected {{ background: #D5E5FB; }}
+QTabWidget#sections > QTabBar::tab:selected {{
     background: {BACKGROUND};
     color: {PRIMARY};
     border-top: 3px solid {PRIMARY};
@@ -109,6 +109,15 @@ QTabBar::tab:selected {{
 
 QToolButton#fold {{ background: #EAF3FF; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 6px 10px; font-weight: 600; text-align: left; }}
+/* Single-glyph inspection controls: avoid platform toolbar padding that
+   makes the panel need four rows at 150% scaling on Windows. */
+QToolButton#inspectionTool {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 5px;
+    padding: 3px; min-width: 24px; min-height: 24px;
+}}
+QToolButton#inspectionTool:hover, QToolButton#inspectionTool:checked {{ background: #EAF3FF; }}
+QToolButton#inspectionTool:focus {{ border-color: {PRIMARY}; }}
+QToolButton#inspectionTool:disabled {{ color: {TEXT_SECONDARY}; }}
 QSplitter::handle:vertical {{ height: 7px; }}
 QSplitter::handle:horizontal {{ width: 7px; }}
 

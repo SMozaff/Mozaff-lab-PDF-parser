@@ -34,7 +34,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, QLocale, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
@@ -45,13 +45,14 @@ from PySide6.QtWidgets import (
 from oilapp.flag_guide import describe, explain_file
 from oilapp.i18n import LANGUAGES, language, read_settings, save_setting, set_language, display_number, tr, startup_language, explain_error
 from oilapp.ui.localized import bind_dynamic, localized, retranslate_tree
-from oilapp.ui.widgets import FlagGuideDialog, Foldable, PlainLog, ScaledImage
+from oilapp.ui.widgets import FlagGuideDialog, Foldable, PlainLog, ScaledImage, WrappingLayout
 from oilapp.config import APP_NAME, DEFAULT_SCHEMA_SOURCE
 from oilapp.intake import intake_sources
 from oilapp.ui import icons
 from oilapp.ui.review_layout import (
     LayoutValidationError,
     PdfWindow,
+    SampleInspection,
     SectionArea,
     decode,
     decode_geometry,
@@ -60,9 +61,12 @@ from oilapp.ui.review_layout import (
 )
 from oilapp.organizer import organize, start_over
 from oilapp.review import Memory, build_items, case_overrides, extract, merge_items, merge_owners, render_page
-from oilapp.tracker import derive_blank_template
+from oilapp.tracker import derive_blank_template, read_rows, _lab_id_key
+from oilapp.mapping import sample_records
+from oilapp.review import apply_overrides
+from oilapp.fa import FA
 
-COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides"]
+COLUMNS = ["Use", "Lab ID", "Type", "In tracker", "Flags", "Overrides", "Site", "Asset code", "Sample date (Jalali)", "Source PDF"]
 FILTER_LABELS = ["All flags", "Only flagged", "History only", "Not in tracker"]
 TAB_LABELS = ["1. Organize", "2-4. Review && Merge"]
 DEFAULT_WINDOW_SIZE = (1200, 750)
@@ -98,18 +102,11 @@ def _app_root() -> Path:
     return Path.cwd()
 
 
-def _step_label(number: str, title: str, body: str) -> Foldable:
+def _step_label(number: str, title: str, body: str, *, expanded=True) -> Foldable:
     """A foldable step explanation shown at the top of a tab."""
-    fold = Foldable("", "")
+    fold = Foldable("", "", expanded=expanded)
     bind_dynamic(fold.button, "setText", lambda: tr("Step {number}: {title}").format(
         number=display_number(number), title=tr(title)))
-    localized(fold.body, body)
-    return fold
-
-
-def _intro_fold(title, body):
-    fold = Foldable("", "")
-    localized(fold.button, title)
     localized(fold.body, body)
     return fold
 
@@ -274,6 +271,7 @@ class ReviewTab(QWidget):
         self._generation = 0
         self._review_context = None
         self._busy = False
+        self._tracker_rows = None
 
         # Output file: New (derive_blank_template at a path the user picks)
         # or Existing (any already-existing output, including the real
@@ -308,9 +306,15 @@ class ReviewTab(QWidget):
         self.filter = QComboBox()
         self.filter.addItems([tr(key) for key in FILTER_LABELS])
         self.filter.currentIndexChanged.connect(self.refresh_table)
+        self.search = QLineEdit()
+        localized(self.search, "Search samples", setter="setPlaceholderText")
+        localized(self.search, "Search samples", setter="setAccessibleName")
+        self.search.textChanged.connect(self.refresh_table)
+        self.selection_summary = QLabel()
+        self.selection_summary.setWordWrap(True)
         select_all = localized(QPushButton(), "Select all shown")
         select_all.clicked.connect(lambda: self.set_all_shown(True))
-        select_none = localized(QPushButton(), "Select none")
+        select_none = localized(QPushButton(), "Deselect shown")
         select_none.clicked.connect(lambda: self.set_all_shown(False))
         self.exclude_dups = localized(QCheckBox(), "Exclude all duplicates")
         self.exclude_dups.setChecked(True)
@@ -331,23 +335,37 @@ class ReviewTab(QWidget):
         tracker_row.addWidget(self.schema_source_btn)
 
         top = QHBoxLayout()
-        for w in (build, self.filter, self.exclude_dups):
+        for w in (self.search, self.filter, self.exclude_dups):
             top.addWidget(w)
         top.addStretch(1)
         tools = QHBoxLayout()
-        guide_btn = localized(QPushButton(), "Flag guide (F1)")
-        guide_btn.setProperty("secondary", True)
-        guide_btn.clicked.connect(lambda: FlagGuideDialog(self.window()).exec())
-        for w in (select_all, select_none, edit_btn, text_btn, guide_btn):
+        for w in (select_all, select_none, edit_btn, text_btn):
             tools.addWidget(w)
         tools.addStretch(1)
 
         self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setMinimumHeight(48)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setHorizontalHeaderLabels([tr(c) for c in COLUMNS])
+        self._sort_column = 1
+        self._sort_order = Qt.AscendingOrder
+        header = self.table.horizontalHeader()
+        header.setSortIndicator(self._sort_column, self._sort_order)
+        header.sectionClicked.connect(self._sort_table)
         self.table.itemChanged.connect(self._on_selection_item_changed)
-        self.table.cellDoubleClicked.connect(lambda _r, _c: self.open_pdf())
+        self.table.cellDoubleClicked.connect(lambda _r, _c: self._inspect_pdf())
 
         self.result = PlainLog(readOnly=True)
+        self.workflow_status = QLabel()
+        self.workflow_status.setTextFormat(Qt.PlainText)
+        self.workflow_status.setWordWrap(True)
+        self._status_heading = ""
+        self._status_detail = ""
+        bind_dynamic(self.workflow_status, "setText", lambda: "\n".join(
+            part for part in (tr(self._status_heading) if self._status_heading else "", self._status_detail) if part))
+        self.workflow_status.hide()
 
         guide = _step_label(
             "2-4", "Choose output, review, and merge",
@@ -370,13 +388,23 @@ class ReviewTab(QWidget):
             "\u201cMerge selected into output\u201d. This only fills blank cells "
             "or adds new rows \u2014 it never overwrites a cell that already "
             "has a different value; those are reported instead, never "
-            "silently changed.")
+            "silently changed.", expanded=False)
 
         pdf_btn = localized(QPushButton(), "Review PDF")
-        pdf_btn.clicked.connect(self.open_pdf)
+        pdf_btn.clicked.connect(self._inspect_pdf)
         tools.insertWidget(0, pdf_btn)
         self.pdf_window = None
         self.pdf_geometry = None
+        self.inspection = SampleInspection()
+        self.inspection.detached.clicked.connect(self.open_pdf)
+        self.inspection.undo.clicked.connect(self._undo_case_corrections)
+        self.inspection.hide()
+        samples = self.samples_splitter = QSplitter()
+        samples.addWidget(self.table)
+        samples.addWidget(self.inspection)
+        samples.setChildrenCollapsible(False)
+        samples.setStretchFactor(0, 3)
+        samples.setStretchFactor(1, 2)
 
         output = QWidget()
         output.setLayout(tracker_row)
@@ -384,18 +412,21 @@ class ReviewTab(QWidget):
         actions_lay = QVBoxLayout(actions)
         actions_lay.addLayout(top)
         actions_lay.addLayout(tools)
+        actions_lay.addWidget(self.selection_summary)
         lower = QWidget()
         lower_lay = QVBoxLayout(lower)
-        lower_lay.addWidget(merge_btn)
         lower_lay.addWidget(self.result)
 
         self.sections = SectionArea()
-        localized(self.sections.add_section("guide", "", guide), "Instructions", setter="setWindowTitle")
+        guide_dock = localized(self.sections.add_section("guide", "", guide), "Instructions", setter="setWindowTitle")
         localized(self.sections.add_section("output", "", output), "Output file", setter="setWindowTitle")
         localized(self.sections.add_section("actions", "", actions), "Tools", setter="setWindowTitle")
-        localized(self.sections.add_section("table", "", self.table, scroll=False), "Samples", setter="setWindowTitle")
-        localized(self.sections.add_section("log", "", lower), "Merge and log", setter="setWindowTitle")
-        self.sections.set_default([180, 60, 100, 320, 160])
+        samples_dock = localized(self.sections.add_section("table", "", samples, scroll=False), "Samples", setter="setWindowTitle")
+        log_dock = localized(self.sections.add_section("log", "", lower), "Merge and log", setter="setWindowTitle")
+        self.sections.tabifyDockWidget(samples_dock, guide_dock)
+        self.sections.tabifyDockWidget(samples_dock, log_dock)
+        samples_dock.raise_()
+        self.sections.set_default([500, 55, 105, 500, 500])
 
         # hidden sections are brought back from this menu
         menu = QMenu(self)
@@ -406,23 +437,30 @@ class ReviewTab(QWidget):
         reset_btn = localized(QPushButton(), "Reset layout")
         reset_btn.clicked.connect(self.reset_layout)
         self.reset_btn = reset_btn
-        bar = QHBoxLayout()
-        bar.addStretch(1)
+        bar = WrappingLayout()
+        bar.addWidget(build)
+        bar.addWidget(merge_btn)
         bar.addWidget(sections_btn)
         bar.addWidget(reset_btn)
 
         lay = QVBoxLayout(self)
+        # Use explicit compact chrome instead of stacking native platform
+        # margins inside the main window and the docked review surface.
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(6)
         lay.addLayout(bar)
+        lay.addWidget(self.workflow_status)
         lay.addWidget(self.sections, 1)
 
         self.build_btn, self.merge_btn = build, merge_btn
-        self._row_controls = (self.filter, self.exclude_dups, select_all, select_none,
+        self._row_controls = (self.search, self.filter, self.exclude_dups, select_all, select_none,
                               edit_btn, text_btn, pdf_btn, self.table)
         self._row_action_buttons = (edit_btn, pdf_btn)
         self.resolve_btn = text_btn
         self._output_controls = (self.new_output_btn, self.existing_output_btn,
                                  self.schema_source_btn)
         self.table.itemSelectionChanged.connect(self._update_actions)
+        self.table.itemSelectionChanged.connect(self._refresh_inspection)
         self.root_edit.textChanged.connect(self._workspace_changed)
         self.tracker_edit.textChanged.connect(self.reset_review)
         self._load_remembered_tracker()
@@ -446,8 +484,10 @@ class ReviewTab(QWidget):
 
     def _workspace_changed(self):
         self.reset_review()
+        self.search.clear()
         self.tracker_edit.clear()
         self.result.clear()
+        self.workflow_status.hide()
         matrix = getattr(self.window(), "matrix_state", None)
         if matrix is not None:
             matrix.reset()
@@ -455,6 +495,8 @@ class ReviewTab(QWidget):
         self._update_actions()
 
     def _clear_preview(self):
+        self.inspection.clear()
+        self.inspection.hide()
         if self.pdf_window is not None:
             self.pdf_geometry = encode(self.pdf_window.saveGeometry())
             self.pdf_window.close()
@@ -469,6 +511,7 @@ class ReviewTab(QWidget):
         self._generation += 1
         self._review_context = None
         self.items, self.cases, self.memory = [], [], None
+        self._tracker_rows = None
         self._clear_preview()
         self.refresh_table()
         self._update_actions()
@@ -498,6 +541,15 @@ class ReviewTab(QWidget):
         for button in self._row_action_buttons:
             button.setEnabled(not self._busy and selected is not None)
         self.resolve_btn.setEnabled(not self._busy and selected is not None and selected.needs_text)
+        self.inspection.detached.setEnabled(not self._busy and selected is not None)
+        self.inspection.undo.setEnabled(not self._busy and selected is not None and any(
+            it.overrides for it in self.items if it.case_index == selected.case_index))
+        total_selected = sum(it.selected for it in self.items)
+        shown_selected = sum(it.selected for it in self._row_items)
+        self.selection_summary.setText(tr(
+            "Total {total} · Shown {shown} · Selected {selected} · Selected but hidden {hidden}"
+        ).format(total=display_number(len(self.items)), shown=display_number(len(self._row_items)),
+                 selected=display_number(total_selected), hidden=display_number(total_selected - shown_selected)))
 
     def _selected_item(self):
         rows = self.table.selectionModel().selectedRows() or self.table.selectionModel().selectedIndexes()
@@ -565,6 +617,7 @@ class ReviewTab(QWidget):
             return
         # The previous result is unusable as soon as a rebuild is attempted.
         self.reset_review()
+        self.workflow_status.hide()
         root, tracker = self._context()
         if tracker is None or not tracker.is_file():
             self.result.append(tr("Choose an output file first (“New file...” or “Existing file...” above)."))
@@ -576,7 +629,7 @@ class ReviewTab(QWidget):
         try:
             ProgressDialog(tr("Build review"), self, getattr(self.window(), "matrix_state", None)).run(
                 lambda emit: extract(root, tracker_path=tracker, progress=emit),
-                lambda cases: self._build_done(cases, root, tracker, generation),
+                lambda cases: self._complete_build(cases, root, tracker, generation),
                 lambda msg: self._build_failed(msg, generation),
                 discard_cancelled_result=True,
             )
@@ -586,7 +639,19 @@ class ReviewTab(QWidget):
     def _build_failed(self, msg, generation):
         if generation == self._generation:
             self.reset_review()
-            self.result.append(tr("STOPPED: {msg}").format(msg=msg))
+            self._report_status("Review stopped. Build the review again to continue.",
+                                tr("STOPPED: {msg}").format(msg=msg))
+
+    def _report_status(self, heading, detail=""):
+        self._status_heading, self._status_detail = heading, detail.split("\n", 1)[0]
+        self.workflow_status.setText("\n".join(part for part in (tr(heading), self._status_detail) if part))
+        self.workflow_status.show()
+        if detail:
+            self.result.append(detail)
+
+    def _complete_build(self, cases, root, tracker, generation):
+        self._build_done(cases, root, tracker, generation)
+        return self._review_context is not None
 
     def _build_done(self, cases, root, tracker, generation=None):
         context = (Path(root).resolve(), Path(tracker).resolve())
@@ -597,11 +662,20 @@ class ReviewTab(QWidget):
             items = build_items(cases, tracker_path=tracker, memory=memory)
         except Exception as exc:  # noqa: BLE001
             self.reset_review()
-            self.result.append(tr("STOPPED: {msg}").format(msg=explain_error(exc)) + "\n" + traceback.format_exc(limit=2))
+            self._report_status("Review stopped. Build the review again to continue.",
+                                tr("STOPPED: {msg}").format(msg=explain_error(exc)) + "\n" + traceback.format_exc(limit=2))
             return
         self.cases, self.memory, self.items = cases, memory, items
+        try:
+            _, tracker_rows = read_rows(tracker, "Oil samples", 3)
+            self._tracker_rows = {_lab_id_key(row.get("Lab ID")): row for row in tracker_rows}
+        except Exception as exc:
+            self._tracker_rows = None
+            self.result.append(tr("Tracker comparison unavailable: {msg}").format(msg=explain_error(exc)))
         self._review_context = context
         duplicates = sum(it.is_duplicate for it in self.items)
+        self._report_status("Review ready. Check the samples and confirm the output before merging." if items
+                            else "No samples. Organize the Inbox and build the review again.")
         self.result.append(tr("Built review: {rows} sample rows from {cases} cases, {duplicates} duplicate(s) flagged.").format(
             rows=display_number(len(self.items)), cases=display_number(len(self.cases)),
             duplicates=display_number(duplicates)))
@@ -609,6 +683,7 @@ class ReviewTab(QWidget):
 
     def _shown(self):
         mode = self.filter.currentIndex()
+        terms = self.search.text().casefold().split()
         for it in self.items:
             if mode == 1 and not it.flags:
                 continue
@@ -616,16 +691,48 @@ class ReviewTab(QWidget):
                 continue
             if mode == 3 and it.already_in_tracker:
                 continue
+            if terms:
+                fields = [it.lab_id, it.site, it.code, it.archive_path,
+                          *it.flags, *(tr(flag) for flag in it.flags), *map(str, it.overrides.values())]
+                searchable = " ".join(fields).casefold()
+                if not all(term in searchable for term in terms):
+                    continue
             yield it
+
+    def _sort_table(self, column):
+        if column == 0:
+            return
+        self._sort_order = (Qt.DescendingOrder if column == self._sort_column
+                            and self._sort_order == Qt.AscendingOrder else Qt.AscendingOrder)
+        self._sort_column = column
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(column, self._sort_order)
+        self.refresh_table()
+
+    def _display_cells(self, it):
+        case = self.cases[it.case_index] if 0 <= it.case_index < len(self.cases) else {}
+        samples = case.get("samples") or []
+        sample = samples[it.sample_index] if 0 <= it.sample_index < len(samples) else {}
+        return (it.lab_id, tr("history" if it.is_history else "current"),
+                tr("yes" if it.already_in_tracker else "no"), ", ".join(tr(flag) for flag in it.flags),
+                ", ".join(f"{tr(key)}={value}" for key, value in it.overrides.items()),
+                str(it.site or ""), str(it.code or ""), str(sample.get("date_sampled") or ""), str(it.archive_path or ""))
 
     def refresh_table(self):
         """Rebuild visible rows from ReviewItem.selected (model -> view)."""
-        shown = list(self._shown())
+        focused = self._selected_item()
+        scroll = (self.table.horizontalScrollBar().value(), self.table.verticalScrollBar().value())
+        shown = [(it, self._display_cells(it)) for it in self._shown()]
+        if self.table.horizontalHeader().isSortIndicatorShown():
+            shown.sort(key=lambda entry: entry[1][self._sort_column - 1].casefold(),
+                       reverse=self._sort_order == Qt.DescendingOrder)
         blocker = QSignalBlocker(self.table)
         try:
             self._row_items = []
             self.table.setRowCount(len(shown))
-            for r, it in enumerate(shown):
+            self.table.clearSelection()
+            for r, (it, cells) in enumerate(shown):
                 use = QTableWidgetItem()
                 use.setFlags(use.flags() | Qt.ItemIsUserCheckable)
                 use.setCheckState(Qt.Checked if it.selected else Qt.Unchecked)
@@ -633,18 +740,22 @@ class ReviewTab(QWidget):
                     use.setFlags(use.flags() & ~(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
                 use.setFlags(use.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(r, 0, use)
-                kind = tr("history") if it.is_history else tr("current")
-                overrides_text = ", ".join(f"{tr(k)}={v}" for k, v in it.overrides.items())
-                cells = [it.lab_id, kind, tr("yes") if it.already_in_tracker else tr("no"),
-                         ", ".join(tr(flag) for flag in it.flags), overrides_text]
                 for c, text in enumerate(cells, start=1):
                     cell = QTableWidgetItem(str(text))
                     cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
                     if c == 4 and it.flags:
                         cell.setToolTip("\n\n".join(describe(f) for f in it.flags))
                     self.table.setItem(r, c, cell)
-            self._row_items = shown
+            self._row_items = [it for it, _ in shown]
+            for row, it in enumerate(self._row_items):
+                if it is focused:
+                    self.table.setCurrentCell(row, 1, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+                    break
             self.table.resizeColumnsToContents()
+            for col in range(1, len(COLUMNS)):
+                self.table.setColumnWidth(col, min(260, self.table.columnWidth(col)))
+            self.table.horizontalScrollBar().setValue(scroll[0])
+            self.table.verticalScrollBar().setValue(scroll[1])
         except Exception:
             self._row_items = []
             self.table.setRowCount(0)
@@ -652,28 +763,16 @@ class ReviewTab(QWidget):
         finally:
             blocker.unblock()
         self._update_actions()
+        self._refresh_inspection()
 
     def retranslate(self):
         # Preserve model identity, selected rows and filter index while showing
         # translated values. No review rebuild or disk read occurs.
-        selected = [(index.row(), index.column()) for index in self.table.selectionModel().selectedIndexes()]
-        current = (self.table.currentRow(), self.table.currentColumn())
-        scroll = (self.table.horizontalScrollBar().value(), self.table.verticalScrollBar().value())
         with QSignalBlocker(self.filter):
             for i, key in enumerate(FILTER_LABELS):
                 self.filter.setItemText(i, tr(key))
         self.table.setHorizontalHeaderLabels([tr(c) for c in COLUMNS])
         self.refresh_table()
-        from PySide6.QtCore import QItemSelectionModel
-        selection = self.table.selectionModel()
-        selection.clearSelection()
-        if 0 <= current[0] < self.table.rowCount():
-            selection.setCurrentIndex(self.table.model().index(*current), QItemSelectionModel.NoUpdate)
-        for row, column in selected:
-            if row < self.table.rowCount():
-                selection.select(self.table.model().index(row, column), QItemSelectionModel.Select)
-        self.table.horizontalScrollBar().setValue(scroll[0])
-        self.table.verticalScrollBar().setValue(scroll[1])
         if self.pdf_window is not None and hasattr(self, "_preview_lab_id"):
             self.pdf_window.setWindowTitle(f"{tr('Review PDF')} - {self._preview_lab_id}")
 
@@ -713,6 +812,60 @@ class ReviewTab(QWidget):
         exclude = self.exclude_dups.isChecked()
         for it in self._row_items:
             it.selected = value and not (it.is_duplicate and exclude)
+        self.refresh_table()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.samples_splitter.setOrientation(Qt.Vertical if event.size().width() < 760 else Qt.Horizontal)
+
+    def _inspect_pdf(self):
+        if not self._busy and self._selected_item() is not None:
+            self.inspection.show()
+            self._refresh_inspection()
+
+    def _refresh_inspection(self):
+        if self.inspection.isHidden():
+            return
+        item = self._selected_item()
+        if item is None:
+            self.inspection.clear()
+        else:
+            self.inspection.inspect(self.root(), item)
+            self._refresh_comparison(item)
+
+    def _refresh_comparison(self, item):
+        if not 0 <= item.case_index < len(self.cases):
+            self.inspection.set_comparison([])
+            return
+        case = self.cases[item.case_index]
+        try:
+            kwargs = {"serial": case.get("_serial"), "archive_path": case.get("_archive_path")}
+            original = sample_records(case, **kwargs)[item.sample_index]
+            effective, _ = apply_overrides(case, case_overrides(self.items, item.case_index))
+            corrected = sample_records(effective, **kwargs)[item.sample_index]
+        except (ValueError, IndexError, KeyError):
+            self.inspection.set_comparison([])
+            return
+        existing = (self._tracker_rows or {}).get(item.lab_id, {})
+        rows = [(tr(key) if key in FA else key, original[key],
+                 existing.get(key, "") if self._tracker_rows is not None else tr("Unavailable"),
+                 corrected.get(key, "") if corrected.get(key) != original[key] else "")
+                for key in original if not key.startswith("_")]
+        self.inspection.set_comparison(rows)
+
+    def _undo_case_corrections(self):
+        item = self._selected_item()
+        if self._busy or item is None:
+            return
+        generation = self._generation
+        if QMessageBox.question(self, tr("Undo case corrections"), tr("Remove all manual corrections for this case?"),
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        if generation != self._generation:
+            return
+        for row in self.items:
+            if row.case_index == item.case_index:
+                row.overrides.clear()
         self.refresh_table()
 
     def open_pdf(self):
@@ -864,29 +1017,58 @@ class ReviewTab(QWidget):
         root, tracker = self._review_context
         items, cases, memory = self.items, self.cases, self.memory
         exclude = self.exclude_dups.isChecked()
+        owners = merge_owners(items, exclude)
         # Refuse conflicts before starting a write; keep the review editable.
         try:
-            for index in {index for index, _ in merge_owners(items, exclude).values()}:
+            for index in {index for index, _ in owners.values()}:
                 case_overrides(items, index)
         except ValueError as exc:
-            self.result.append(tr("MERGE STOPPED: {msg}").format(msg=str(exc)))
+            self._report_status("Resolve the conflicting corrections before merging.",
+                                tr("MERGE STOPPED: {msg}").format(msg=str(exc)))
+            return
+        generation = self._generation
+        snapshot = [(id(it), it.selected, dict(it.overrides)) for it in items]
+        if not self._confirm_merge(tracker, owners):
+            return
+        if (generation != self._generation or not self._can_merge()
+                or exclude != self.exclude_dups.isChecked()
+                or snapshot != [(id(it), it.selected, dict(it.overrides)) for it in self.items]):
             return
         from oilapp.ui.progress_dialog import ProgressDialog
 
-        generation = self._generation
         self._set_busy(True)
         try:
             ProgressDialog(tr("Parse and merge"), self, getattr(self.window(), "matrix_state", None)).run(
                 lambda emit: merge_items(items, cases, tracker, root / "Backups", memory=memory, progress=emit,
                                          exclude_duplicates=exclude),
                 lambda reports: self._merge_done(reports, items, exclude) if generation == self._generation else None,
-                lambda msg: self.result.append(tr("MERGE STOPPED: {msg}").format(msg=msg)) if generation == self._generation else None,
+                lambda msg: self._report_status(
+                    "Merge stopped. Check the tracker and build a fresh review before retrying.",
+                    tr("MERGE STOPPED: {msg}").format(msg=msg)) if generation == self._generation else None,
             )
         finally:
             # Even a stopped write may have changed the tracker. Rebuild
             # before using its membership/duplicate information again.
             self.reset_review()
             self._set_busy(False)
+
+    def _confirm_merge(self, tracker, owners):
+        visible = {id(it) for it in self._row_items}
+        selected = [it for it in self.items if it.selected]
+        included = [it for it in selected if owners.get(it.lab_id) == (it.case_index, it.sample_index)]
+        hidden = sum(id(it) not in visible for it in included)
+        summary = tr("{total} samples will be submitted ({hidden} hidden by the current filter). "
+                     "{skipped} checked samples are excluded by the duplicate rules.").format(
+                         total=display_number(len(included)), hidden=display_number(hidden),
+                         skipped=display_number(len(selected) - len(included)))
+        dialog = QMessageBox(QMessageBox.Question, tr("Confirm tracker merge"), summary,
+                             QMessageBox.Yes | QMessageBox.Cancel, self)
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setInformativeText(tr("Output file:") + "\n" + str(tracker))
+        dialog.button(QMessageBox.Yes).setText(tr("Merge"))
+        dialog.button(QMessageBox.Cancel).setText(tr("Cancel"))
+        dialog.setDefaultButton(QMessageBox.Cancel)
+        return dialog.exec() == QMessageBox.Yes
 
     def _merge_done(self, reports, items=(), exclude=True):
         for serial, archive_path, rep in reports:
@@ -899,6 +1081,7 @@ class ReviewTab(QWidget):
         if not reports:
             self.result.append(tr("Nothing selected to merge."))
         summary = merge_summary(reports, items, exclude)
+        self._report_status("Merge finished. Build a fresh review before making another merge.")
         for line in summary:
             self.result.append(line)
         return summary  # also shown at the end of the progress window
@@ -927,6 +1110,9 @@ class MainWindow(QMainWindow):
         guide_action.setShortcut("F1")
         guide_action.triggered.connect(lambda: FlagGuideDialog(self).exec())
         help_menu.addAction(guide_action)
+        intro_action = localized(QAction(self), "How this app works")
+        intro_action.triggered.connect(self.show_workflow_help)
+        help_menu.addAction(intro_action)
         help_menu.addAction(about_action)
         lang_menu = self.menuBar().addMenu("Language / \u0632\u0628\u0627\u0646")
         group = QActionGroup(self)
@@ -948,13 +1134,6 @@ class MainWindow(QMainWindow):
         head.addWidget(localized(QLabel(), "Working folder:"))
         head.addWidget(self.root_edit)
         head.addWidget(pick)
-        intro = _intro_fold(
-            "How this app works",
-            "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
-            "Archive, then <b>2-4. Review</b> checks and merges them into "
-            "the tracker. The working folder is where Inbox/Archive/config "
-            "live \u2014 it defaults to the folder this app is in.",
-        )
         tabs = self.tabs = QTabWidget()
         tabs.setObjectName("sections")
         tabs.tabBar().setExpanding(False)
@@ -966,7 +1145,8 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.review, tr(TAB_LABELS[1]))
         central = QWidget()
         lay = QVBoxLayout(central)
-        lay.addWidget(intro)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(6)
         lay.addLayout(head)
         lay.addWidget(tabs, 1)
         self.setCentralWidget(central)
@@ -977,6 +1157,13 @@ class MainWindow(QMainWindow):
             layout = {}
         self._restore_window_geometry(layout.get("window"))
         self.review.restore_layout(layout)
+
+    def show_workflow_help(self):
+        QMessageBox.information(self, tr("How this app works"), tr(
+            "Two steps, in order: <b>1. Organize</b> sorts PDFs into the "
+            "Archive, then <b>2-4. Review</b> checks and merges them into "
+            "the tracker. The working folder is where Inbox/Archive/config "
+            "live \u2014 it defaults to the folder this app is in."))
 
     def _restore_window_geometry(self, value) -> None:
         if value is None:
